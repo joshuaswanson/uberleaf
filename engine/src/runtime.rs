@@ -61,6 +61,7 @@ pub struct TwoHalves(pub u64);
 
 macro_rules! half_accessors {
     ($ty:ty) => {
+        #[allow(dead_code)]
         impl $ty {
             #[inline] fn lo32(&self) -> u32 { self.0 as u32 }
             #[inline] fn hi32(&self) -> u32 { (self.0 >> 32) as u32 }

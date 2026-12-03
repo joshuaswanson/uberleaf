@@ -342,13 +342,8 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 [aria-expanded="true"] > .tree-folder-row .tree-chevron { transform: rotate(90deg); }
 
 .tree-icon { width: 16px; height: 16px; flex: none; color: #8b93a1; }
-.icon-tex { color: #2d7a57; }
-.icon-bib { color: #b7791f; }
-.icon-image { color: #8a5cc2; }
-.icon-pdf { color: #c4453a; }
-.tree-icon .folder-open, [aria-expanded="true"] > .tree-folder-row .folder-closed { display: none; }
-[aria-expanded="true"] > .tree-folder-row .folder-open { display: inline; }
-.tree-folder-row .tree-icon { color: #8f9bb0; }
+
+.tree-folder-row .tree-icon { color: #7a8a82; }
 .tree-file { padding-left: calc(24px + var(--depth) * 14px); }
 
 .tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -368,6 +363,7 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 
 .tree-file[aria-disabled="true"] { color: var(--faint); cursor: default; }
 .tree-file[aria-disabled="true"] .tree-icon { color: #c3c8d0; }
+.tree-file[aria-current="true"] .tree-icon { color: var(--accent); }
 .tree-file[aria-current="true"] { background: var(--accent-tint); color: var(--accent-strong); font-weight: 600; }
 
 @media (prefers-reduced-motion: reduce) { .tree-chevron { transition: none; } }

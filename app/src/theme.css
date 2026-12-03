@@ -84,11 +84,8 @@
 [data-theme="dark"] .problems { background: #1d2025; box-shadow: 0 0 0 1px rgba(242, 120, 107, 0.3), 0 6px 18px rgba(0, 0, 0, 0.4); }
 
 [data-theme="dark"] .tree-icon { color: #7b8390; }
-[data-theme="dark"] .tree-folder-row .tree-icon { color: #7d899e; }
-[data-theme="dark"] .icon-tex { color: #5cc18f; }
-[data-theme="dark"] .icon-bib { color: #e0a548; }
-[data-theme="dark"] .icon-image { color: #b58ce6; }
-[data-theme="dark"] .icon-pdf { color: #f0786c; }
+[data-theme="dark"] .tree-folder-row .tree-icon { color: #8a9a92; }
+[data-theme="dark"] .tree-file[aria-current="true"] .tree-icon { color: #5cc18f; }
 [data-theme="dark"] .tree-file[aria-disabled="true"] .tree-icon { color: #474d57; }
 
 [data-theme="dark"] .find-bar { background: var(--overlay-panel); box-shadow: var(--overlay-shadow); }

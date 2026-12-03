@@ -204,6 +204,29 @@ pub struct Vfs {
 }
 
 impl Vfs {
+    /// Finds a file the way `\\openin` does, with its modification time when on disk.
+    pub fn find_input(&self, name: &str) -> Option<(Vec<u8>, Option<std::time::SystemTime>)> {
+        if let Some(bytes) = self.files.get(name) {
+            return Some((bytes.clone(), None));
+        }
+        let on_disk = |path: PathBuf| {
+            let bytes = std::fs::read(&path).ok()?;
+            let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+            Some((bytes, modified))
+        };
+        let path = std::path::Path::new(name);
+        if path.is_absolute() {
+            return on_disk(path.to_path_buf());
+        }
+        for dir in &self.search_dirs {
+            if let Some(found) = on_disk(dir.join(name)) {
+                return Some(found);
+            }
+        }
+        let texlive = self.texlive.as_ref()?;
+        on_disk(texlive.find(name, SearchKind::Tex)?.to_path_buf())
+    }
+
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         let (area, base) = match name.find(':') {
             Some(i) => (&name[..=i], &name[i + 1..]),
@@ -224,7 +247,7 @@ impl Vfs {
             }
         }
         let kind = match area {
-            "TeXinputs:" => SearchKind::Tex,
+            "" | "TeXinputs:" => SearchKind::Tex,
             "TeXfonts:" => SearchKind::Tfm,
             _ => return None,
         };
@@ -250,6 +273,7 @@ pub struct Runtime {
     pub terminal_input: Vec<u8>,
     pub terminal_output: Vec<u8>,
     pub echo_terminal: bool,
+    pub ext: crate::pdftex_ext::ExtState,
 }
 
 impl Runtime {

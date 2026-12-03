@@ -83,6 +83,22 @@ Production table sizes, roughly those of TeX Live's texmf.cnf.
 @d hyph_size=8191 {another prime; the number of \.{\\hyphenation} exceptions}
 @z
 
+Input and output are 8-bit clean, as in TeX Live.
+@x
+for i:=0 to @'37 do xchr[i]:=' ';
+for i:=@'177 to @'377 do xchr[i]:=' ';
+@y
+for i:=0 to @'37 do xchr[i]:=chr(i);
+for i:=@'177 to @'377 do xchr[i]:=chr(i);
+@z
+@x
+for i:=first_text_char to last_text_char do xord[chr(i)]:=invalid_code;
+for i:=@'200 to @'377 do xord[xchr[i]]:=i;
+for i:=0 to @'176 do xord[xchr[i]]:=i;
+@y
+for i:=first_text_char to last_text_char do xord[chr(i)]:=i;
+@z
+
 Expansion depth limit, which pdfTeX expects from TeX Live's tex.ch.
 @x
 @!interaction:batch_mode..error_stop_mode; {current level of interaction}
@@ -92,9 +108,12 @@ Expansion depth limit, which pdfTeX expects from TeX Live's tex.ch.
 @!interaction:batch_mode..error_stop_mode; {current level of interaction}
 @!expand_depth:integer; {limits recursive calls to |expand| and \.{\\numexpr}}
 @!expand_depth_count:integer;
+@!quoted_filename:boolean; {current file name is quoted}
+@!stop_at_space:boolean; {whether |more_name| returns false for space}
 
 @ @<Set init...@>=interaction:=error_stop_mode;
 expand_depth:=10000; expand_depth_count:=0;
+stop_at_space:=true;
 @z
 
 @x
@@ -105,6 +124,124 @@ expand_depth:=10000; expand_depth_count:=0;
 @d max_quarterword=@"FFFF {largest allowable value in a |quarterword|}
 @d min_halfword==0 {smallest allowable value in a |halfword|}
 @d max_halfword==@"FFFFFFF {largest allowable value in a |halfword|}
+@z
+
+@x
+if font_max>font_base+256 then bad:=16;
+@y
+if font_max>font_base+9000 then bad:=16;
+@z
+
+The primitive table and up to 9000 font identifiers get their own eqtb
+regions, laid out as in TeX Live.
+@x
+@d frozen_null_font=frozen_control_sequence+10
+  {permanent `\.{\\nullfont}'}
+@y
+@d frozen_null_font=frozen_control_sequence+12+prim_size
+  {permanent `\.{\\nullfont}'}
+@z
+@x
+@d undefined_control_sequence=frozen_null_font+257 {dummy location}
+@y
+@d undefined_control_sequence=frozen_null_font+9000+1 {dummy location}
+@z
+
+File names behave as in TeX Live: quoted and braced names may contain spaces,
+`/' separates directories, and the last `.' starts the extension.
+@x
+begin area_delimiter:=0; ext_delimiter:=0;
+end;
+@y
+begin area_delimiter:=0; ext_delimiter:=0; quoted_filename:=false;
+end;
+@z
+@x
+begin if c=" " then more_name:=false
+else  begin str_room(1); append_char(c); {contribute |c| to the current string}
+  if (c=">")or(c=":") then
+    begin area_delimiter:=cur_length; ext_delimiter:=0;
+    end
+  else if (c=".")and(ext_delimiter=0) then ext_delimiter:=cur_length;
+  more_name:=true;
+  end;
+end;
+@y
+begin if (c=" ") and stop_at_space and (not quoted_filename) then
+  more_name:=false
+else if c="""" then
+  begin quoted_filename:=not quoted_filename; more_name:=true;
+  end
+else  begin str_room(1); append_char(c); {contribute |c| to the current string}
+  if c="/" then
+    begin area_delimiter:=cur_length; ext_delimiter:=0;
+    end
+  else if c="." then ext_delimiter:=cur_length;
+  more_name:=true;
+  end;
+end;
+@z
+@x
+@p procedure scan_file_name;
+label done;
+begin name_in_progress:=true; begin_name;
+@<Get the next non-blank non-call...@>;
+loop@+begin if (cur_cmd>other_char)or(cur_chr>255) then {not a character}
+    begin back_input; goto done;
+    end;
+  if not more_name(cur_chr) then goto done;
+  get_x_token;
+  end;
+done: end_name; name_in_progress:=false;
+end;
+@y
+@p procedure scan_file_name_braced;
+var @!save_scanner_status: small_number;
+@!save_def_ref: pointer;
+@!save_cur_cs: pointer;
+@!s: str_number;
+@!i: integer;
+@!save_stop_at_space: boolean;
+@!dummy: boolean;
+begin save_scanner_status:=scanner_status;
+save_def_ref:=def_ref; save_cur_cs:=cur_cs;
+cur_cs:=warning_index;
+if scan_toks(false,true)<>0 then do_nothing;
+old_setting:=selector; selector:=new_string;
+show_token_list(link(def_ref),null,pool_size-pool_ptr);
+selector:=old_setting;
+s:=make_string;
+delete_token_ref(def_ref);
+def_ref:=save_def_ref; cur_cs:=save_cur_cs;
+scanner_status:=save_scanner_status;
+save_stop_at_space:=stop_at_space; stop_at_space:=false;
+begin_name;
+for i:=str_start[s] to str_start[s+1]-1 do
+  dummy:=more_name(str_pool[i]);
+stop_at_space:=save_stop_at_space;
+end;
+
+procedure scan_file_name;
+label done;
+var @!save_warning_index: pointer;
+begin name_in_progress:=true;
+save_warning_index:=warning_index; warning_index:=cur_cs;
+@<Get the next non-blank non-call...@>;
+back_input;
+if cur_cmd=left_brace then scan_file_name_braced
+else  begin begin_name;
+  @<Get the next non-blank non-call...@>;
+  loop@+begin if (cur_cmd>other_char)or(cur_chr>255) then {not a character}
+      begin back_input; goto done;
+      end;
+    if (cur_chr=" ")and(state<>token_list)and(loc>limit) then goto done;
+    if not more_name(cur_chr) then goto done;
+    get_x_token;
+    end;
+  end;
+done: end_name; name_in_progress:=false;
+warning_index:=save_warning_index;
+end;
 @z
 
 @x

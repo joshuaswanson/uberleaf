@@ -7235,10 +7235,7 @@ impl Tex {
     }
 
     pub fn fixdateandtime(&mut self) {
-        self.systime = (12 * 60);
-        self.sysday = 4;
-        self.sysmonth = 7;
-        self.sysyear = 1776;
+        self.ext_setdateandtime();
         { let __v = self.systime; self.eqtb[114038].set_int(__v); }
         { let __v = self.sysday; self.eqtb[114039].set_int(__v); }
         { let __v = self.sysmonth; self.eqtb[114040].set_int(__v); }

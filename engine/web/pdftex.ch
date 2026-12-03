@@ -149,6 +149,12 @@ regions, laid out as in TeX Live.
 @y
 @d undefined_control_sequence=frozen_null_font+9000+1 {dummy location}
 @z
+@x
+begin sys_time:=12*60;
+sys_day:=4; sys_month:=7; sys_year:=1776;  {self-evident truths}
+@y
+begin set_date_and_time;
+@z
 
 File names behave as in TeX Live: quoted and braced names may contain spaces,
 `/' separates directories, and the last `.' starts the extension.

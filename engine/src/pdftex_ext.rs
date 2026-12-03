@@ -588,6 +588,23 @@ impl Tex {
         }
     }
 
+    pub fn ext_setdateandtime(&mut self) {
+        use chrono::{Datelike, TimeZone, Timelike};
+        self.ext_initstarttime();
+        let forced = std::env::var_os("FORCE_SOURCE_DATE").is_some_and(|v| v == "1");
+        let fields = |t: chrono::NaiveDateTime| (t.hour() * 60 + t.minute(), t.day(), t.month(), t.year());
+        let utc = chrono::Utc.timestamp_opt(self.rt.ext.start_time, 0).unwrap();
+        let (time, day, month, year) = if forced {
+            fields(utc.naive_utc())
+        } else {
+            fields(utc.with_timezone(&chrono::Local).naive_local())
+        };
+        self.systime = time as i32;
+        self.sysday = day as i32;
+        self.sysmonth = month as i32;
+        self.sysyear = year;
+    }
+
     pub fn ext_ispdfimage(&mut self, a0: i32) -> bool {
         unimplemented!("ispdfimage")
     }

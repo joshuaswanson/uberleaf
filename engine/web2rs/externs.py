@@ -7,6 +7,7 @@ Codes: i integer, b boolean, s string literal; result None for procedures.
 SIGNATURES = {
     "allocvffnts": ("", None),
     "atsafepoint": ("", None),
+    "setdateandtime": ("", None),
     "avlfindobj": ("iii", "i"),
     "avlputobj": ("ii", None),
     "checkimageb": ("i", "b"),

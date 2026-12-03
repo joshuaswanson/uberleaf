@@ -157,6 +157,7 @@ class Routine:
     labels: list = field(default_factory=list)
     locals: list = field(default_factory=list)
     body: list = None  # statement list: [(labels, stmt)]
+    extern: bool = False
 
 
 # ---------------------------------------------------------------- parser
@@ -172,6 +173,7 @@ class Parser:
             "real": REAL,
             "boolean": BOOL,
             "char": CHAR,
+            "longinteger": INT,
         }
         self.globals = []
         self.routines = {}
@@ -276,6 +278,8 @@ class Parser:
 
     def type_expr(self, name=""):
         self.accept("id", "packed")
+        if self.accept("sym", "^"):
+            return T("array", 0, -1, elem=self.type_expr(), name="dynamic")
         if self.accept("id", "array"):
             self.expect("sym", "[")
             index = self.type_expr()
@@ -577,8 +581,11 @@ class NonLocalGoto(Exception):
 
 
 class Gen:
-    def __init__(self, parser, program_label_entry):
+    def __init__(self, parser, program_label_entry, externs=None, discover=False):
         self.p = parser
+        self.externs = externs or {}
+        self.unknown = {} if discover else None
+        self.var_params = set()
         self.globals = dict(parser.globals)
         self.routine = None
         self.locals = {}
@@ -614,7 +621,20 @@ class Gen:
             return ("const", self.p.consts[name])
         if name in self.p.routines:
             return ("routine", self.p.routines[name])
+        if name in self.externs:
+            return ("routine", self.externs[name])
+        if self.unknown is not None:
+            self.unknown.setdefault(name, set()).add(self.routine.name if self.routine else "main")
+            return ("routine", Routine(name, None, INT, extern=True))
         raise NameError(name)
+
+    def routine_named(self, name):
+        if name in self.p.routines:
+            return self.p.routines[name]
+        how, info = self.lookup(name)
+        if how != "routine":
+            raise TypeError(f"{name} is called but is a {how}")
+        return info
 
     # ---- expressions: return (code, T, has_call)
 
@@ -681,22 +701,29 @@ class Gen:
     def call_expr(self, name, args):
         if name in BUILTIN_FUNCS and name not in self.p.routines:
             return self.builtin_func(name, args)
-        routine = self.p.routines[name]
+        routine = self.routine_named(name)
         code, has_call = self.call_code(routine, args)
         return code, routine.result, True
 
     def call_code(self, routine, args):
+        if routine.params is None:
+            codes = [self.expr(a)[0] for a in args]
+            return f"self.ext_{routine.name}({', '.join(codes)})", True
         if len(args) != len(routine.params):
             raise TypeError(f"{routine.name}: expected {len(routine.params)} args")
         arg_codes = []
         any_call = False
         for arg, (_, ptype, is_var) in zip(args, routine.params):
             if is_var and ptype.kind != "file":
-                raise TypeError(f"var parameter of non-file type in {routine.name}")
+                if arg[0] != "id" or self.lookup(arg[1])[0] != "local":
+                    raise TypeError(f"var argument to {routine.name} must be a local variable")
+                name = rust_ident(arg[1])
+                arg_codes.append(name if arg[1] in self.var_params else f"&mut {name}")
+                continue
             code, t, has_call = self.expr(arg)
             arg_codes.append(self.coerce(code, t, ptype))
             any_call = any_call or has_call
-        method = f"self.{rust_ident(routine.name)}"
+        method = f"self.ext_{routine.name}" if routine.extern else f"self.{rust_ident(routine.name)}"
         if any_call:
             temps = [self.fresh("a") for _ in arg_codes]
             lets = " ".join(f"let {t} = {c};" for t, c in zip(temps, arg_codes))
@@ -742,11 +769,15 @@ class Gen:
         if kind == "id":
             how, info = self.lookup(e[1])
             if how == "local":
+                if e[1] in self.var_params:
+                    return [], f"(*{rust_ident(e[1])})", info, []
                 return [], rust_ident(e[1]), info, []
             if how == "result":
                 return [], "__result", info, []
             if how == "global":
                 return [], f"self.{rust_ident(e[1])}", info, []
+            if how == "routine" and info.params is None:
+                return [], f"self.{rust_ident(e[1])}", INT, []
             raise NameError(f"{e[1]} is not a variable")
         if kind == "idx":
             lets, base, t, path = self.access(e[1], write)
@@ -796,8 +827,10 @@ class Gen:
         return code, t, has_call
 
     def assign(self, target, value):
-        if target[0] == "id" and self.lookup(target[1])[0] == "routine":
-            raise TypeError(f"assignment to routine {target[1]}")
+        if target[0] == "id":
+            how, info = self.lookup(target[1])
+            if how == "routine" and info.params is not None:
+                raise TypeError(f"assignment to routine {target[1]}")
         lets, base, t, path = self.access(target, write=True)
         vcode, vt, vcall = self.expr(value)
         if t.kind == "array" and vt.kind == "str":
@@ -865,9 +898,11 @@ class Gen:
         for sm, pcs in reversed(self.label_stack):
             if label in pcs:
                 return f"{{ pc_{sm} = {pcs[label]}; continue '{sm}; }}"
+        if label == 10 and self.routine:
+            return "return __result;" if self.routine.result else "return;"
         if label in self.program_label_entry:
             return f"std::panic::panic_any(JumpOut({label}))"
-        raise NonLocalGoto(label)
+        raise NonLocalGoto(f"goto {label} in {self.routine.name if self.routine else 'main'}")
 
     def stmt(self, s, indent):
         pad = "    " * indent
@@ -922,6 +957,13 @@ class Gen:
         )
 
     def case_stmt(self, s, indent):
+        entry_labels = {}
+        for index, (_, body) in enumerate(s[2]):
+            if body[0] == "block" and body[1] and body[1][0][0]:
+                for label in body[1][0][0]:
+                    entry_labels[label] = index
+        if entry_labels:
+            return self.case_with_entry_labels(s, indent, entry_labels)
         pad = "    " * indent
         subject, _, _ = self.expr(s[1])
         out = [f"{pad}match {subject} {{\n"]
@@ -935,13 +977,34 @@ class Gen:
         out.append(f"{pad}}}\n")
         return "".join(out)
 
+    def case_with_entry_labels(self, s, indent, entry_labels):
+        """A case whose arms are goto targets from sibling arms (pdfTeX does this)."""
+        pad = "    " * indent
+        subject, _, _ = self.expr(s[1])
+        sm = self.fresh("cs")
+        arms = s[2]
+        others_index = len(arms)
+        selector = [f"{pad}let mut pc_{sm}: i32 = match {subject} {{\n"]
+        for index, (values, _) in enumerate(arms):
+            selector.append(f"{pad}    {' | '.join(str(v) for v in values)} => {index},\n")
+        selector.append(f"{pad}    _ => {others_index},\n{pad}}};\n")
+        self.label_stack.append((sm, entry_labels))
+        out = selector + [f"{pad}'{sm}: loop {{\n{pad}    match pc_{sm} {{\n"]
+        for index, (_, body) in enumerate(arms):
+            out.append(f"{pad}        {index} => {{\n{self.stmt(body, indent + 3)}{pad}        }}\n")
+        if s[3] is not None:
+            out.append(f"{pad}        _ => {{\n{self.stmt_list(s[3], indent + 3)}{pad}        }}\n")
+        else:
+            out.append(f"{pad}        _ => {{}}\n")
+        out.append(f"{pad}    }}\n{pad}    break '{sm};\n{pad}}}\n")
+        self.label_stack.pop()
+        return "".join(out)
+
     def call_stmt(self, name, args):
         if name in BUILTIN_PROCS and name not in self.p.routines:
             return self.builtin_proc(name, args)
-        routine = self.p.routines[name]
+        routine = self.routine_named(name)
         code, _ = self.call_code(routine, args)
-        if routine.result:
-            return f"{code};"
         return f"{code};"
 
     def file_arg(self, arg):
@@ -1002,9 +1065,12 @@ class Gen:
     def routine_code(self, routine):
         self.routine = routine
         self.locals = {name: t for name, t, _ in routine.params}
+        self.var_params = {n for n, t, is_var in routine.params if is_var and t.kind != "file"}
         self.locals.update(dict(routine.locals))
         params = ", ".join(
-            f"mut {rust_ident(n)}: {scalar_rust(t)}" for n, t, _ in routine.params
+            f"{rust_ident(n)}: &mut {scalar_rust(t)}" if n in self.var_params
+            else f"mut {rust_ident(n)}: {scalar_rust(t)}"
+            for n, t, _ in routine.params
         )
         ret = f" -> {scalar_rust(routine.result)}" if routine.result else ""
         out = [f"    pub fn {rust_ident(routine.name)}(&mut self{', ' if params else ''}{params}){ret} {{\n"]
@@ -1019,6 +1085,7 @@ class Gen:
         out.append("    }\n\n")
         self.routine = None
         self.locals = {}
+        self.var_params = set()
         return "".join(out)
 
     def main_code(self):
@@ -1137,13 +1204,19 @@ def rust_bytes(s):
 
 
 def main():
-    src, dst = sys.argv[1], sys.argv[2]
+    discover = "--discover" in sys.argv
+    args = [a for a in sys.argv[1:] if not a.startswith("--")]
+    src, dst = args[0], args[1]
     with open(src, encoding="latin-1") as f:
         text = f.read()
     parser = Parser(lex(text))
     parser.program()
-    gen = Gen(parser, set(parser.program_labels))
+    gen = Gen(parser, set(parser.program_labels), discover=discover)
     code = gen.generate()
+    if gen.unknown:
+        for name, users in sorted(gen.unknown.items()):
+            print(f"{name}: {', '.join(sorted(users))}")
+        sys.exit(1)
     with open(dst, "w") as f:
         f.write(code)
     print(f"{len(parser.order)} routines, {len(parser.globals)} globals -> {dst}")

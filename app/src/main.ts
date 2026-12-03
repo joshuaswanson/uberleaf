@@ -21,6 +21,7 @@ interface OpenProject {
   root: string;
   files: ProjectFile[];
   texts: Map<string, string>;
+  edited: Set<string>;
   states: Map<string, EditorState>;
   current: string;
 }
@@ -33,6 +34,25 @@ const crumbProject = document.getElementById("crumb-project")!;
 const crumbFile = document.getElementById("crumb-file")!;
 const scratchKey = "uberleaf:draft";
 let project: OpenProject | null = null;
+
+/** Edits to Overleaf projects, kept on this Mac until syncing exists. */
+function editsKey(projectId: string) {
+  return `uberleaf:edits:${projectId}`;
+}
+
+function savedEdits(projectId: string): Record<string, string> {
+  return JSON.parse(localStorage.getItem(editsKey(projectId)) ?? "{}");
+}
+
+function saveEdit(open: OpenProject, path: string, text: string) {
+  const edits = savedEdits(open.id);
+  edits[path] = text;
+  localStorage.setItem(editsKey(open.id), JSON.stringify(edits));
+  if (!open.edited.has(path)) {
+    open.edited.add(path);
+    refreshTree();
+  }
+}
 
 const latexHighlight = HighlightStyle.define([
   { tag: tags.tagName, color: "#2a6f50" },
@@ -66,6 +86,7 @@ async function edited(text: string) {
     localStorage.setItem(scratchKey, text);
   } else {
     project.texts.set(project.current, text);
+    saveEdit(project, project.current, text);
     if (project.current !== project.root) {
       await invoke("update_file", { path: project.current, text });
     }
@@ -150,7 +171,13 @@ function showFile(path: string) {
   project.current = path;
   editor.setState(project.states.get(path) ?? EditorState.create({ doc: project.texts.get(path) ?? "", extensions }));
   crumbFile.textContent = path;
-  showFiles(project.files, path, showFile);
+  refreshTree();
+}
+
+function refreshTree() {
+  if (!project) return;
+  const { files, root, current, edited } = project;
+  showFiles({ files, root, current, edited, select: showFile });
 }
 
 function startDocument(name: string, file: string, source: string) {
@@ -168,10 +195,24 @@ async function openProject(chosen: Project): Promise<boolean> {
       id: chosen.id,
     });
     const texts = new Map(opened.files.filter((f) => f.text !== null).map((f) => [f.path, f.text!]));
+    const edits = savedEdits(chosen.id);
+    for (const [path, text] of Object.entries(edits)) {
+      texts.set(path, text);
+      if (path !== opened.root) await invoke("update_file", { path, text });
+    }
     const files = opened.files.map((f) => ({ path: f.path, editable: f.text !== null }));
-    project = { id: chosen.id, name: chosen.name, root: opened.root, files, texts, states: new Map(), current: opened.root };
+    project = {
+      id: chosen.id,
+      name: chosen.name,
+      root: opened.root,
+      files,
+      texts,
+      edited: new Set(Object.keys(edits)),
+      states: new Map(),
+      current: opened.root,
+    };
     startDocument(chosen.name, opened.root, texts.get(opened.root)!);
-    showFiles(files, opened.root, showFile);
+    refreshTree();
     return true;
   } catch (error) {
     setStatus(`Couldn't open ${chosen.name}: ${error}`, "failed");

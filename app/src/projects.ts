@@ -17,8 +17,11 @@ export interface ProjectFile {
 }
 
 interface FileTree {
+  projectId: string;
   files: ProjectFile[];
+  root: string;
   current: string;
+  edited: Set<string>;
   select: (path: string) => void;
 }
 
@@ -38,26 +41,126 @@ let projects: Project[] = [];
 let currentId: string | null = null;
 let tree: FileTree | null = null;
 
-function fileName(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1);
+const ICONS = {
+  chevron: '<path d="M6 4.5 9.5 8 6 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
+  folder: '<path d="M2 4.5c0-.8.7-1.5 1.5-1.5h2.8l1.4 1.5h4.8c.8 0 1.5.7 1.5 1.5v5.5c0 .8-.7 1.5-1.5 1.5h-9c-.8 0-1.5-.7-1.5-1.5Z" fill="currentColor" opacity=".55"/>',
+  tex: '<path d="M4 2.5h5l3 3v8H4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6 8h4M6 10.5h4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>',
+  bib: '<path d="M4 3h7.5v10H5a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4 11.5a1 1 0 0 1 1-1h6.5" fill="none" stroke="currentColor" stroke-width="1.1"/>',
+  image: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="m4 11 2.8-3 2 2 1.4-1.4L12 11" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>',
+  other: '<path d="M4 2.5h5l3 3v8H4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+};
+
+function icon(name: keyof typeof ICONS, className = "tree-icon"): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add(className);
+  svg.innerHTML = ICONS[name];
+  return svg;
 }
 
-/** Folders first, then files, each alphabetically, indented by depth. */
-function treeRows(files: ProjectFile[]): { label: string; depth: number; file?: ProjectFile }[] {
-  const rows: { label: string; depth: number; file?: ProjectFile }[] = [];
-  const walk = (prefix: string, depth: number) => {
-    const here = files.filter((f) => f.path.startsWith(prefix));
-    const folders = [...new Set(here.map((f) => f.path.slice(prefix.length)).filter((p) => p.includes("/")).map((p) => p.split("/")[0]))].sort();
-    for (const folder of folders) {
-      rows.push({ label: folder, depth });
-      walk(`${prefix}${folder}/`, depth + 1);
+function kind(path: string): keyof typeof ICONS {
+  const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  if (["tex", "ltx", "sty", "cls", "def", "cfg", "clo", "dtx", "tikz"].includes(ext)) return "tex";
+  if (["bib", "bst", "bbx", "cbx"].includes(ext)) return "bib";
+  if (["png", "jpg", "jpeg", "pdf", "eps", "svg", "gif"].includes(ext)) return "image";
+  return "other";
+}
+
+interface Folder {
+  folders: Map<string, Folder>;
+  files: ProjectFile[];
+}
+
+function buildFolders(files: ProjectFile[]): Folder {
+  const top: Folder = { folders: new Map(), files: [] };
+  for (const file of files) {
+    const parts = file.path.split("/");
+    if (parts.some((part) => part.startsWith("."))) continue;
+    let folder = top;
+    for (const part of parts.slice(0, -1)) {
+      if (!folder.folders.has(part)) folder.folders.set(part, { folders: new Map(), files: [] });
+      folder = folder.folders.get(part)!;
     }
-    for (const file of here.filter((f) => !f.path.slice(prefix.length).includes("/")).sort((a, b) => a.path.localeCompare(b.path))) {
-      rows.push({ label: fileName(file.path), depth, file });
+    folder.files.push(file);
+  }
+  return top;
+}
+
+function collapsedKey(projectId: string) {
+  return `uberleaf:collapsed:${projectId}`;
+}
+
+function collapsedFolders(projectId: string): Set<string> {
+  return new Set(JSON.parse(localStorage.getItem(collapsedKey(projectId)) ?? "[]"));
+}
+
+function renderFolder(folder: Folder, prefix: string, depth: number, open: FileTree, collapsed: Set<string>): HTMLUListElement {
+  const list = document.createElement("ul");
+  list.className = "tree-level";
+  list.setAttribute("role", depth === 0 ? "tree" : "group");
+  for (const name of [...folder.folders.keys()].sort((a, b) => a.localeCompare(b))) {
+    const path = `${prefix}${name}`;
+    const item = document.createElement("li");
+    item.setAttribute("role", "treeitem");
+    const expanded = !collapsed.has(path);
+    item.setAttribute("aria-expanded", String(expanded));
+    const row = document.createElement("button");
+    row.className = "tree-row tree-folder-row";
+    row.style.setProperty("--depth", String(depth));
+    const label = document.createElement("span");
+    label.className = "tree-label";
+    label.textContent = name;
+    row.append(icon("chevron", "tree-chevron"), icon("folder"), label);
+    const children = renderFolder(folder.folders.get(name)!, `${path}/`, depth + 1, open, collapsed);
+    children.hidden = !expanded;
+    row.addEventListener("click", () => {
+      const nowOpen = children.hidden;
+      children.hidden = !nowOpen;
+      item.setAttribute("aria-expanded", String(nowOpen));
+      if (nowOpen) collapsed.delete(path);
+      else collapsed.add(path);
+      localStorage.setItem(collapsedKey(open.projectId), JSON.stringify([...collapsed]));
+    });
+    item.append(row, children);
+    list.append(item);
+  }
+  const files = [...folder.files].sort((a, b) =>
+    a.path === open.root ? -1 : b.path === open.root ? 1 : a.path.localeCompare(b.path),
+  );
+  for (const file of files) {
+    const item = document.createElement("li");
+    item.setAttribute("role", "treeitem");
+    const row = document.createElement("button");
+    row.className = "tree-row tree-file";
+    row.style.setProperty("--depth", String(depth));
+    row.title = file.editable ? file.path : `${file.path} can't be edited here`;
+    row.setAttribute("aria-current", String(file.path === open.current));
+    const label = document.createElement("span");
+    label.className = "tree-label";
+    label.textContent = file.path.slice(prefix.length);
+    row.append(icon(kind(file.path)), label);
+    if (file.path === open.root) {
+      const badge = document.createElement("span");
+      badge.className = "tree-badge";
+      badge.textContent = "main";
+      row.append(badge);
     }
-  };
-  walk("", 0);
-  return rows;
+    if (open.edited.has(file.path)) {
+      const dot = document.createElement("span");
+      dot.className = "tree-edited";
+      dot.title = "Edited on this Mac";
+      row.append(dot);
+    }
+    if (file.editable) {
+      row.addEventListener("click", () => open.select(file.path));
+    } else {
+      row.disabled = true;
+    }
+    item.append(row);
+    list.append(item);
+  }
+  return list;
 }
 
 function attachTree() {
@@ -65,36 +168,16 @@ function attachTree() {
   if (!tree || currentId === null) return;
   const host = body.querySelector<HTMLElement>(`.nav-item[data-id="${currentId}"]`)?.parentElement;
   if (!host) return;
-  const list = document.createElement("ul");
-  list.className = "file-tree";
-  list.setAttribute("aria-label", "Files");
-  for (const row of treeRows(tree.files)) {
-    const item = document.createElement("li");
-    item.style.setProperty("--depth", String(row.depth));
-    if (!row.file) {
-      item.className = "tree-folder";
-      item.textContent = row.label;
-    } else {
-      const button = document.createElement("button");
-      button.className = "tree-file";
-      button.textContent = row.label;
-      button.title = row.file.path;
-      button.setAttribute("aria-current", String(row.file.path === tree.current));
-      if (row.file.editable) {
-        const path = row.file.path;
-        button.addEventListener("click", () => tree?.select(path));
-      } else {
-        button.disabled = true;
-      }
-      item.append(button);
-    }
-    list.append(item);
-  }
-  host.append(list);
+  const wrapper = document.createElement("div");
+  wrapper.className = "file-tree";
+  wrapper.setAttribute("aria-label", "Files");
+  wrapper.append(renderFolder(buildFolders(tree.files), "", 0, tree, collapsedFolders(tree.projectId)));
+  host.append(wrapper);
 }
 
-export function showFiles(files: ProjectFile[], current: string, select: (path: string) => void) {
-  tree = { files, current, select };
+export function showFiles(open: Omit<FileTree, "projectId">) {
+  if (currentId === null) return;
+  tree = { ...open, projectId: currentId };
   attachTree();
 }
 
@@ -172,12 +255,15 @@ function render() {
     button.append(name, meta);
     button.addEventListener("click", async () => {
       button.classList.add("loading");
+      const previous = { id: currentId, tree };
+      currentId = project.id;
       tree = null;
-      if (await handlers.openProject(project)) {
-        currentId = project.id;
-        markCurrent();
-        attachTree();
+      if (!(await handlers.openProject(project))) {
+        currentId = previous.id;
+        tree = previous.tree;
       }
+      markCurrent();
+      attachTree();
       button.classList.remove("loading");
     });
     item.append(button);

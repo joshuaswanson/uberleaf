@@ -1,0 +1,10 @@
+[workspace]
+resolver = "2"
+members = ["engine", "app/src-tauri"]
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package.uberleaf-tex]
+opt-level = 3
+overflow-checks = false

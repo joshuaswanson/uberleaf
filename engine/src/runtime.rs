@@ -288,9 +288,19 @@ pub struct Vfs {
 }
 
 impl Vfs {
+    /// An editor buffer by name. Project files are keyed by their plain relative
+    /// path, while TeX asks for names like `./figs//plot.png`.
+    fn buffer(&self, name: &str) -> Option<&Arc<Vec<u8>>> {
+        if let Some(bytes) = self.files.get(name) {
+            return Some(bytes);
+        }
+        let parts: Vec<&str> = name.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+        self.files.get(&parts.join("/"))
+    }
+
     /// Finds a file the way `\\openin` does, with its modification time when on disk.
     pub fn find_input(&self, name: &str) -> Option<(Vec<u8>, Option<std::time::SystemTime>)> {
-        if let Some(bytes) = self.files.get(name) {
+        if let Some(bytes) = self.buffer(name) {
             return Some((bytes.to_vec(), None));
         }
         let on_disk = |path: PathBuf| {
@@ -314,7 +324,7 @@ impl Vfs {
     /// Finds a file by bare name in the editor buffers, the search directories
     /// and then the TeX Live subtrees for `kind`.
     pub fn read_kind(&self, name: &str, kind: SearchKind) -> Option<Vec<u8>> {
-        if let Some(bytes) = self.files.get(name) {
+        if let Some(bytes) = self.buffer(name) {
             return Some(bytes.to_vec());
         }
         for dir in &self.search_dirs {
@@ -332,7 +342,7 @@ impl Vfs {
         };
         let candidates = [base.to_string(), base.to_lowercase()];
         for candidate in &candidates {
-            if let Some(bytes) = self.files.get(candidate) {
+            if let Some(bytes) = self.buffer(candidate) {
                 return Some(bytes.to_vec());
             }
         }

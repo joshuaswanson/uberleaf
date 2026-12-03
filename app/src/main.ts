@@ -5,7 +5,8 @@ import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/
 import { tags } from "@lezer/highlight";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import sample from "./sample.tex?raw";
-import { initProjects, showFiles, type Project, type ProjectFile } from "./projects";
+import { initProjects, type Project } from "./projects";
+import { showFiles, type ProjectFile } from "./files";
 import { initPreview, resetPreview, showPdf } from "./preview";
 
 interface Header {
@@ -176,8 +177,8 @@ function showFile(path: string) {
 
 function refreshTree() {
   if (!project) return;
-  const { files, root, current, edited } = project;
-  showFiles({ files, root, current, edited, select: showFile });
+  const { id, name, files, root, current, edited } = project;
+  showFiles({ projectId: id, projectName: name, files, root, current, edited, select: showFile });
 }
 
 function startDocument(name: string, file: string, source: string) {
@@ -223,6 +224,7 @@ async function openProject(chosen: Project): Promise<boolean> {
 async function openScratch() {
   await invoke("close_project");
   project = null;
+  showFiles(null);
   startDocument("Scratch", "main.tex", localStorage.getItem(scratchKey) ?? sample);
 }
 

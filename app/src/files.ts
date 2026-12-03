@@ -150,5 +150,13 @@ export function showFiles(open: FileTree | null) {
   }
   title.textContent = open.projectName;
   title.title = open.projectName;
-  treeHost.replaceChildren(renderFolder(buildFolders(open.files), "", 0, open, collapsedFolders(open.projectId)));
+  const collapsed = collapsedFolders(open.projectId);
+  const parts = open.current.split("/").slice(0, -1);
+  const ancestors = parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+  if (ancestors.some((folder) => collapsed.has(folder))) {
+    for (const folder of ancestors) collapsed.delete(folder);
+    localStorage.setItem(collapsedKey(open.projectId), JSON.stringify([...collapsed]));
+  }
+  treeHost.replaceChildren(renderFolder(buildFolders(open.files), "", 0, open, collapsed));
+  treeHost.querySelector('.tree-file[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
 }

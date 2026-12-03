@@ -7,6 +7,7 @@ import { stex } from "@codemirror/legacy-modes/mode/stex";
 import sample from "./sample.tex?raw";
 import { initProjects, type Project } from "./projects";
 import { showFiles, type ProjectFile } from "./files";
+import { findBar } from "./findbar";
 import { initPreview, resetPreview, showPdf } from "./preview";
 
 interface Header {
@@ -22,6 +23,7 @@ interface OpenProject {
   root: string;
   files: ProjectFile[];
   texts: Map<string, string>;
+  overleaf: Map<string, string>;
   edited: Set<string>;
   states: Map<string, EditorState>;
   current: string;
@@ -36,23 +38,94 @@ const crumbFile = document.getElementById("crumb-file")!;
 const scratchKey = "uberleaf:draft";
 let project: OpenProject | null = null;
 
-/** Edits to Overleaf projects, kept on this Mac until syncing exists. */
+/** Edits to Overleaf projects, kept on this Mac until syncing exists, with the Overleaf text each began from. */
+interface SavedEdit {
+  base: string;
+  text: string;
+}
+
 function editsKey(projectId: string) {
   return `uberleaf:edits:${projectId}`;
 }
 
-function savedEdits(projectId: string): Record<string, string> {
+function savedEdits(projectId: string): Record<string, SavedEdit> {
   return JSON.parse(localStorage.getItem(editsKey(projectId)) ?? "{}");
+}
+
+function storeEdits(projectId: string, edits: Record<string, SavedEdit>) {
+  localStorage.setItem(editsKey(projectId), JSON.stringify(edits));
 }
 
 function saveEdit(open: OpenProject, path: string, text: string) {
   const edits = savedEdits(open.id);
-  edits[path] = text;
-  localStorage.setItem(editsKey(open.id), JSON.stringify(edits));
+  edits[path] = { base: edits[path]?.base ?? open.overleaf.get(path) ?? "", text };
+  storeEdits(open.id, edits);
   if (!open.edited.has(path)) {
     open.edited.add(path);
     refreshTree();
   }
+}
+
+const notice = document.getElementById("notice")!;
+
+function showNotice(text: string, actions: { label: string; primary?: boolean; run: () => void }[]) {
+  const message = document.createElement("span");
+  message.className = "notice-text";
+  message.textContent = text;
+  const buttons = actions.map(({ label, primary, run }) => {
+    const button = document.createElement("button");
+    button.className = primary ? "notice-button primary-ish" : "notice-button";
+    button.textContent = label;
+    button.addEventListener("click", () => {
+      notice.hidden = true;
+      run();
+    });
+    return button;
+  });
+  notice.replaceChildren(message, ...buttons);
+  notice.hidden = false;
+}
+
+function describe(paths: string[]): string {
+  return paths.length === 1 ? paths[0] : `${paths.length} files you edited here`;
+}
+
+/** Offers a choice when Overleaf's copy of an edited file moved on since the edit began. */
+function warnAboutNewerVersions(open: OpenProject, changed: string[]) {
+  const verb = changed.length === 1 ? "has" : "have";
+  showNotice(`${describe(changed)} ${verb} a newer version on Overleaf than the one you edited.`, [
+    {
+      label: "Use Overleaf's version",
+      run: async () => {
+        const edits = savedEdits(open.id);
+        for (const path of changed) {
+          delete edits[path];
+          open.edited.delete(path);
+          open.states.delete(path);
+          const text = open.overleaf.get(path)!;
+          open.texts.set(path, text);
+          if (path !== open.root) await invoke("update_file", { path, text });
+        }
+        storeEdits(open.id, edits);
+        if (project === open) {
+          if (changed.includes(open.current)) {
+            editor.setState(EditorState.create({ doc: open.texts.get(open.current)!, extensions }));
+          }
+          refreshTree();
+          requestTypeset();
+        }
+      },
+    },
+    {
+      label: "Keep mine",
+      primary: true,
+      run: () => {
+        const edits = savedEdits(open.id);
+        for (const path of changed) edits[path].base = open.overleaf.get(path)!;
+        storeEdits(open.id, edits);
+      },
+    },
+  ]);
 }
 
 const latexHighlight = HighlightStyle.define([
@@ -68,6 +141,7 @@ const latexHighlight = HighlightStyle.define([
 
 const extensions = [
   basicSetup,
+  findBar,
   StreamLanguage.define(stex),
   syntaxHighlighting(latexHighlight),
   EditorView.lineWrapping,
@@ -195,12 +269,20 @@ async function openProject(chosen: Project): Promise<boolean> {
     const opened = await invoke<{ root: string; files: { path: string; text: string | null }[] }>("open_project", {
       id: chosen.id,
     });
-    const texts = new Map(opened.files.filter((f) => f.text !== null).map((f) => [f.path, f.text!]));
+    notice.hidden = true;
+    const overleaf = new Map(opened.files.filter((f) => f.text !== null).map((f) => [f.path, f.text!]));
+    const texts = new Map(overleaf);
     const edits = savedEdits(chosen.id);
-    for (const [path, text] of Object.entries(edits)) {
-      texts.set(path, text);
-      if (path !== opened.root) await invoke("update_file", { path, text });
+    const changed: string[] = [];
+    for (const [path, stored] of Object.entries(edits)) {
+      if (!overleaf.has(path)) continue;
+      const edit = typeof stored === "string" ? { base: overleaf.get(path)!, text: stored as string } : stored;
+      edits[path] = edit;
+      texts.set(path, edit.text);
+      if (edit.base !== overleaf.get(path)) changed.push(path);
+      if (path !== opened.root) await invoke("update_file", { path, text: edit.text });
     }
+    storeEdits(chosen.id, edits);
     const files = opened.files.map((f) => ({ path: f.path, editable: f.text !== null }));
     project = {
       id: chosen.id,
@@ -208,12 +290,14 @@ async function openProject(chosen: Project): Promise<boolean> {
       root: opened.root,
       files,
       texts,
-      edited: new Set(Object.keys(edits)),
+      overleaf,
+      edited: new Set(Object.keys(edits).filter((path) => overleaf.has(path))),
       states: new Map(),
       current: opened.root,
     };
     startDocument(chosen.name, opened.root, texts.get(opened.root)!);
     refreshTree();
+    if (changed.length > 0) warnAboutNewerVersions(project, changed);
     return true;
   } catch (error) {
     setStatus(`Couldn't open ${chosen.name}: ${error}`, "failed");
@@ -224,6 +308,7 @@ async function openProject(chosen: Project): Promise<boolean> {
 async function openScratch() {
   await invoke("close_project");
   project = null;
+  notice.hidden = true;
   showFiles(null);
   startDocument("Scratch", "main.tex", localStorage.getItem(scratchKey) ?? sample);
 }

@@ -6,5 +6,7 @@ edition = "2021"
 [dependencies]
 chrono = "0.4"
 flate2 = "1"
+lopdf = { version = "0.47.0", default-features = false }
 md-5 = "0.10"
+png = { version = "0.18.1", default-features = false }
 regex = "1"

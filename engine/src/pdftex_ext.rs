@@ -18,12 +18,14 @@ pub struct ExtState {
     pub last_match: Option<(Vec<u8>, Vec<Option<(usize, usize)>>)>,
     pub snapshots: Option<crate::snapshot::SnapshotSink>,
     pub sync: crate::synctex::SyncState,
+    pub images: crate::images::ImageState,
 }
 
-/// The deflate stream of the PDF stream being written. Streams never span a
-/// page boundary, where snapshots are taken, so a clone starts without one.
+/// The deflate stream of the PDF stream being written, with its level and
+/// whether a stream is open. Streams never span a page boundary, where
+/// snapshots are taken, so a clone starts without one.
 #[derive(Default)]
-pub struct ZipStream(pub Option<(flate2::Compress, i32)>);
+pub struct ZipStream(pub Option<(flate2::Compress, i32, bool)>);
 
 impl Clone for ZipStream {
     fn clone(&self) -> Self {
@@ -344,7 +346,7 @@ impl Tex {
     }
 
     pub fn ext_deleteimage(&mut self, a0: i32) {
-        unimplemented!("deleteimage")
+        self.delete_image(a0)
     }
 
     pub fn ext_dopdffont(&mut self, a0: i32, a1: i32) {
@@ -369,11 +371,11 @@ impl Tex {
     }
 
     pub fn ext_epdforigx(&mut self, a0: i32) -> i32 {
-        unimplemented!("epdforigx")
+        self.image_orig_x(a0)
     }
 
     pub fn ext_epdforigy(&mut self, a0: i32) -> i32 {
-        unimplemented!("epdforigy")
+        self.image_orig_y(a0)
     }
 
     pub fn ext_escapehex(&mut self, a0: i32) {
@@ -445,7 +447,7 @@ impl Tex {
     }
 
     pub fn ext_getimagegroupref(&mut self, a0: i32) -> i32 {
-        unimplemented!("getimagegroupref")
+        self.image_group_ref(a0)
     }
 
     pub fn ext_getknaccode(&mut self, a0: i32, a1: i32) -> i32 {
@@ -549,31 +551,31 @@ impl Tex {
     }
 
     pub fn ext_imagecolordepth(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagecolordepth")
+        self.image_color_depth(a0)
     }
 
     pub fn ext_imageheight(&mut self, a0: i32) -> i32 {
-        unimplemented!("imageheight")
+        self.image_height(a0)
     }
 
     pub fn ext_imagepages(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagepages")
+        self.image_pages(a0)
     }
 
     pub fn ext_imagerotate(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagerotate")
+        self.image_rotate(a0)
     }
 
     pub fn ext_imagewidth(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagewidth")
+        self.image_width(a0)
     }
 
     pub fn ext_imagexres(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagexres")
+        self.image_x_res(a0)
     }
 
     pub fn ext_imageyres(&mut self, a0: i32) -> i32 {
-        unimplemented!("imageyres")
+        self.image_y_res(a0)
     }
 
     pub fn ext_initstarttime(&mut self) {
@@ -607,11 +609,11 @@ impl Tex {
     }
 
     pub fn ext_ispdfimage(&mut self, a0: i32) -> bool {
-        unimplemented!("ispdfimage")
+        self.is_pdf_image(a0)
     }
 
     pub fn ext_ispngimage(&mut self, a0: i32) -> bool {
-        unimplemented!("ispngimage")
+        self.is_png_image(a0)
     }
 
     pub fn ext_isscalable(&mut self, a0: i32) -> bool {
@@ -768,7 +770,7 @@ impl Tex {
     }
 
     pub fn ext_readimage(&mut self, a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32, a6: i32, a7: i32) -> i32 {
-        unimplemented!("readimage")
+        self.read_image(a0, a1, a3, a4, a5, a6, a7)
     }
 
     pub fn ext_removepdffile(&mut self) {}
@@ -778,7 +780,7 @@ impl Tex {
     }
 
     pub fn ext_setimagegroupref(&mut self, a0: i32, a1: i32) {
-        unimplemented!("setimagegroupref")
+        self.set_image_group_ref(a0, a1)
     }
 
     pub fn ext_setjobid(&mut self, a0: i32, a1: i32, a2: i32, a3: i32) {
@@ -840,7 +842,7 @@ impl Tex {
     }
 
     pub fn ext_updateimageprocset(&mut self, a0: i32) {
-        unimplemented!("updateimageprocset")
+        self.update_image_procset(a0)
     }
 
     pub fn ext_vfbopenin(&mut self, a0: i32) -> bool {
@@ -856,7 +858,7 @@ impl Tex {
     }
 
     pub fn ext_writeimage(&mut self, a0: i32) {
-        unimplemented!("writeimage")
+        self.write_image(a0)
     }
 
     pub fn ext_writepdf(&mut self, a0: i32, a1: i32) {
@@ -875,14 +877,16 @@ impl Tex {
     pub fn ext_writezip(&mut self, a0: bool) {
         use flate2::{Compress, Compression, FlushCompress, Status};
         let level = self.getpdfcompresslevel();
-        if self.pdfstreamlength == 0 {
-            match &mut self.rt.ext.zip.0 {
-                Some((stream, old_level)) if *old_level == level => stream.reset(),
-                zip => *zip = Some((Compress::new(Compression::new(level as u32), true), level)),
+        match &mut self.rt.ext.zip.0 {
+            Some((_, _, true)) => {}
+            Some((stream, old_level, open)) if *old_level == level => {
+                stream.reset();
+                *open = true;
             }
+            zip => *zip = Some((Compress::new(Compression::new(level as u32), true), level, true)),
         }
         let input: Vec<u8> = (0..self.pdfptr).map(|k| self.pdfbuf[k]).collect();
-        let (stream, _) = self.rt.ext.zip.0.as_mut().unwrap();
+        let (stream, _, open) = self.rt.ext.zip.0.as_mut().unwrap();
         let flush = if a0 { FlushCompress::Finish } else { FlushCompress::None };
         let mut output = Vec::with_capacity(input.len() / 2 + 64);
         let mut consumed = 0;
@@ -894,6 +898,7 @@ impl Tex {
             let status = stream.compress_vec(&input[consumed..], &mut output, flush).expect("deflate failed");
             consumed += (stream.total_in() - before) as usize;
             if a0 && status == Status::StreamEnd {
+                *open = false;
                 break;
             }
             if !a0 && consumed == input.len() && output.capacity() > output.len() {

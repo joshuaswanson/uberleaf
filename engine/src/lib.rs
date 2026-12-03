@@ -1,4 +1,5 @@
 pub mod fonts;
+pub mod images;
 pub mod pdftex;
 pub mod pdfstate;
 pub mod pdftex_ext;

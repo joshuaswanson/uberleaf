@@ -19,10 +19,11 @@ pub struct ExtState {
     pub snapshots: Option<crate::snapshot::SnapshotSink>,
 }
 
-/// The deflate stream of the PDF stream being written. Streams never span a
-/// page boundary, where snapshots are taken, so a clone starts without one.
+/// The deflate stream of the PDF stream being written, with its level and whether it is
+/// still open. Streams never span a page boundary, where snapshots are taken, so a clone
+/// starts without one.
 #[derive(Default)]
-pub struct ZipStream(pub Option<(flate2::Compress, i32)>);
+pub struct ZipStream(pub Option<(flate2::Compress, i32, bool)>);
 
 impl Clone for ZipStream {
     fn clone(&self) -> Self {
@@ -874,14 +875,17 @@ impl Tex {
     pub fn ext_writezip(&mut self, a0: bool) {
         use flate2::{Compress, Compression, FlushCompress, Status};
         let level = self.getpdfcompresslevel();
-        if self.pdfstreamlength == 0 {
-            match &mut self.rt.ext.zip.0 {
-                Some((stream, old_level)) if *old_level == level => stream.reset(),
-                zip => *zip = Some((Compress::new(Compression::new(level as u32), true), level)),
+        match &mut self.rt.ext.zip.0 {
+            Some((_, _, true)) => {}
+            Some((stream, old_level, open)) if *old_level == level => {
+                stream.reset();
+                *open = true;
             }
+            zip => *zip = Some((Compress::new(Compression::new(level as u32), true), level, true)),
         }
         let input: Vec<u8> = (0..self.pdfptr).map(|k| self.pdfbuf[k]).collect();
-        let (stream, _) = self.rt.ext.zip.0.as_mut().unwrap();
+        let (stream, _, open) = self.rt.ext.zip.0.as_mut().unwrap();
+        *open = !a0;
         let flush = if a0 { FlushCompress::Finish } else { FlushCompress::None };
         let mut output = Vec::with_capacity(input.len() / 2 + 64);
         let mut consumed = 0;

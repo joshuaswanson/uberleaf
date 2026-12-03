@@ -14,7 +14,7 @@
   --problem-soft: #fdf1ef;
   --sidebar-width: 248px;
   --files-width: 224px;
-  --chrome-inset: 124px;
+  --chrome-inset: 138px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   font-size: 13px;
   color: var(--ink);
@@ -209,7 +209,7 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 .sidebar-toggle {
   position: fixed;
   top: 12px;
-  left: 82px;
+  left: 92px;
   z-index: 10;
   -webkit-app-region: no-drag;
 }

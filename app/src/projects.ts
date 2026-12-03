@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { registerCommand, unregisterCommands } from "./commands";
 
 export interface Project {
   id: string;
@@ -119,12 +120,25 @@ async function refresh() {
   try {
     projects = await invoke<Project[]>("overleaf_projects");
     render();
+    registerProjectCommands();
   } catch (error) {
     if (String(error) === "logged-out") {
       showLoggedOut();
     } else {
       note(`Couldn't reach Overleaf: ${error}`, { label: "Try again", run: () => void refresh() });
     }
+  }
+}
+
+function registerProjectCommands() {
+  unregisterCommands("project.open.");
+  for (const project of projects.filter((p) => !p.trashed && !p.archived)) {
+    registerCommand({
+      id: `project.open.${project.id}`,
+      title: `Open Project: ${project.name}`,
+      when: () => currentId !== project.id,
+      run: () => body.querySelector<HTMLElement>(`.nav-item[data-id="${project.id}"]`)?.click(),
+    });
   }
 }
 
@@ -165,5 +179,15 @@ export function initProjects(given: Handlers) {
   window.addEventListener("focus", () => {
     if (projects.length > 0) void refresh();
   });
+  registerCommand({
+    id: "view.sidebar",
+    title: "Show or Hide Projects",
+    shortcut: "⌘\\",
+    run: () => setSidebar(!document.body.classList.contains("with-sidebar")),
+  });
+  registerCommand({ id: "project.scratch", title: "Open Scratch Document", when: () => currentId !== null, run: () => scratch.click() });
+  registerCommand({ id: "overleaf.login", title: "Log In to Overleaf", when: () => account.hidden, run: () => void invoke("overleaf_login") });
+  registerCommand({ id: "overleaf.logout", title: "Log Out of Overleaf", when: () => !account.hidden, run: () => logout.click() });
+  registerCommand({ id: "overleaf.refresh", title: "Refresh Overleaf Projects", run: () => void refresh() });
   void refresh();
 }

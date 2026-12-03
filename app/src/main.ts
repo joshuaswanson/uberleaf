@@ -1,4 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { EditorView, basicSetup } from "codemirror";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import { Decoration, type ViewUpdate } from "@codemirror/view";
@@ -26,6 +27,7 @@ import { initWordCount, updateWordCount } from "./wordcount";
 import { setWorkspace } from "./projectindex";
 import { collab, collabExtensions, startCollab, type CollabHost } from "./collab";
 import { setHistoryProject } from "./history";
+import { initExport } from "./export";
 
 interface Header {
   pages: number;
@@ -233,8 +235,7 @@ function rootSource(): string {
   return project ? project.texts.get(project.root)! : editor.state.doc.toString();
 }
 
-let inFlight = false;
-let pending = false;
+let latestRequest = 0;
 
 function setStatus(text: string, kind: "" | "busy" | "failed" = "") {
   statusText.textContent = text;
@@ -281,34 +282,37 @@ function showProblems(header: Header) {
   showDiagnostics(editor, problems, currentPath(), rootPath(), knownFile);
 }
 
-async function typeset() {
-  inFlight = true;
-  pending = false;
+function pageCount(pages: number): string {
+  return pages === 1 ? "1 page" : `${pages} pages`;
+}
+
+/** Each edit starts a run at once; the typesetter abandons the one it replaces at its next page. */
+async function requestTypeset() {
+  const request = ++latestRequest;
+  const current = () => request === latestRequest;
+  const pages = new Channel<ArrayBuffer>((bytes) => {
+    if (!current()) return;
+    const { header, pdf } = decode(bytes);
+    setStatus(`${pageCount(header.pages)} so far…`, "busy");
+    void showPdf(pdf, header.resumedAfter, request, true);
+  });
   try {
-    const bytes = await invoke<ArrayBuffer>("typeset", { source: rootSource() });
+    const bytes = await invoke<ArrayBuffer>("typeset", { source: rootSource(), pages });
+    if (!current()) return;
     const { header, pdf } = decode(bytes);
     showProblems(header);
-    await showPdf(pdf, header.resumedAfter);
+    await showPdf(pdf, header.resumedAfter, request);
+    if (!current()) return;
     if (editor.hasFocus) followCursor();
-    const pages = header.pages === 1 ? "1 page" : `${header.pages} pages`;
-    setStatus(`${pages} in ${header.millis.toFixed(0)} ms`, header.errors.length ? "failed" : "");
+    setStatus(`${pageCount(header.pages)} in ${header.millis.toFixed(0)} ms`, header.errors.length ? "failed" : "");
   } catch (error) {
-    if (String(error) !== "superseded") {
+    if (current() && String(error) !== "superseded") {
       setStatus(String(error).split("\n")[0], "failed");
     }
-  } finally {
-    inFlight = false;
-    if (pending) void typeset();
   }
 }
 
-function requestTypeset() {
-  if (inFlight) {
-    pending = true;
-  } else {
-    void typeset();
-  }
-}
+void listen<string>("typesetter-status", (event) => setStatus(event.payload, "busy"));
 
 function showFile(path: string) {
   if (!project) return;
@@ -517,6 +521,7 @@ initWordCount();
 updateWordCount();
 
 initPreview();
+initExport(() => crumbProject.textContent ?? "document", (message) => setStatus(message));
 initProjects({ openProject, openScratch: () => void openScratch() });
 
 setStatus("Preparing LaTeX, about half a minute on first launch", "busy");

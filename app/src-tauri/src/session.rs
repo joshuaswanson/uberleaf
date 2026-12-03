@@ -3,10 +3,11 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use uberleaf_tex::pdftex::Tex;
-use uberleaf_tex::runtime::{Runtime, Vfs};
+use uberleaf_tex::pdftex_ext::PageHook;
+use uberleaf_tex::runtime::{Cancelled as Stopped, Runtime, Vfs};
 use uberleaf_tex::snapshot::SnapshotSink;
 use uberleaf_tex::texlive::TexLive;
 
@@ -115,16 +116,17 @@ impl Session {
         Tex::new(Runtime::new(vfs, JOB_INPUT.as_bytes()))
     }
 
-    pub fn typeset(&mut self, source: Vec<u8>) -> Result<Output, String> {
+    /// Typesets `source`, handing `partial` the pages finished so far whenever a run takes
+    /// long enough for that to help, and giving up at a page boundary once `cancelled` says so.
+    pub fn typeset(&mut self, source: Vec<u8>, cancelled: Cancelled, partial: Partial) -> Result<Output, String> {
         let start = Instant::now();
         let edit_at = self.source.iter().zip(&source).take_while(|(a, b)| a == b).count();
-        let mut tex = self.tex.take();
-        let resume_from = tex.as_ref().and_then(|_| {
+        let resume_from = self.tex.as_ref().and_then(|_| {
             let snapshots = self.snapshots.lock().unwrap();
             snapshots.iter().rposition(|s| s.input_position(MAIN).is_some_and(|p| p as usize <= edit_at))
         });
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (resume_from, tex.as_mut()) {
-            (Some(index), Some(engine)) => {
+        let (mut engine, resumed_after, fresh) = match (resume_from, self.tex.take()) {
+            (Some(index), Some(mut engine)) => {
                 let mut snapshots = self.snapshots.lock().unwrap();
                 snapshots.truncate(index + 1);
                 engine.restore(&snapshots[index]);
@@ -132,32 +134,39 @@ impl Session {
                 engine.rt.terminal_output.clear();
                 engine.rt.replace_input(MAIN, source.clone());
                 let resumed_after = engine.totalpages;
-                engine.resume();
-                resumed_after
+                (engine, resumed_after, false)
             }
             _ => {
                 self.snapshots.lock().unwrap().clear();
                 let mut engine = self.fresh_engine(&source);
                 engine.rt.ext.snapshots = Some(self.snapshots.clone());
-                engine.run();
-                tex = Some(engine);
-                0
-            }
-        }));
-        let resumed_after = match result {
-            Ok(page) => page,
-            Err(payload) => {
-                self.snapshots.lock().unwrap().clear();
-                self.source.clear();
-                let message = payload
-                    .downcast_ref::<String>()
-                    .cloned()
-                    .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
-                    .unwrap_or_else(|| "the engine stopped unexpectedly".into());
-                return Err(message);
+                (engine, 0, true)
             }
         };
-        let engine = tex.unwrap();
+        engine.rt.ext.page_hook = Some(page_hook(start, resumed_after, cancelled, partial));
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            if fresh {
+                engine.run()
+            } else {
+                engine.resume()
+            }
+        }));
+        engine.rt.ext.page_hook = None;
+        if let Err(payload) = result {
+            if payload.is::<Stopped>() {
+                self.tex = Some(engine);
+                self.source = source;
+                return Err("superseded".into());
+            }
+            self.snapshots.lock().unwrap().clear();
+            self.source.clear();
+            let message = payload
+                .downcast_ref::<String>()
+                .cloned()
+                .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+                .unwrap_or_else(|| "the engine stopped unexpectedly".into());
+            return Err(message);
+        }
         let files = &engine.rt.vfs.files;
         for (name, bytes) in files.iter().filter(|(name, _)| carries_over(name)) {
             self.carried.insert(name.clone(), bytes.clone());
@@ -171,5 +180,84 @@ impl Session {
         self.source = source;
         let pdf = pdf.ok_or_else(|| errors.first().cloned().unwrap_or_else(|| "no pages were produced".into()))?;
         Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors, problems, sync })
+    }
+}
+
+pub type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
+pub type Partial = Arc<dyn Fn(Output) + Send + Sync>;
+
+/// Runs shorter than this never show partial results; longer ones show them at most this often.
+const PARTIAL_AFTER: Duration = Duration::from_millis(200);
+const PARTIAL_EVERY: Duration = Duration::from_millis(600);
+
+/// Checks for cancellation at every page boundary and, on long runs, hands out the pages so far.
+fn page_hook(start: Instant, resumed_after: i32, cancelled: Cancelled, partial: Partial) -> PageHook {
+    let last = Mutex::new(None::<Instant>);
+    Arc::new(move |tex: &mut Tex| {
+        if cancelled() {
+            return true;
+        }
+        let now = Instant::now();
+        let mut last = last.lock().unwrap();
+        let due = now.duration_since(start) >= PARTIAL_AFTER && last.map_or(true, |t| now.duration_since(t) >= PARTIAL_EVERY);
+        if due && tex.totalpages > resumed_after {
+            if let Some(pdf) = tex.pages_so_far("main.pdf") {
+                partial(Output {
+                    pdf: Arc::new(pdf),
+                    pages: tex.totalpages,
+                    resumed_after,
+                    millis: start.elapsed().as_secs_f64() * 1000.0,
+                    errors: Vec::new(),
+                    problems: Vec::new(),
+                    sync: tex.sync_index(),
+                });
+            }
+            *last = Some(Instant::now());
+        }
+        false
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn long_document(marker: &str) -> Vec<u8> {
+        let paragraph = "Typesetting keeps going while the first pages are already on screen. ".repeat(40);
+        let pages: String = (0..400).map(|i| format!("\\section{{Part {i}}}\n{paragraph}\n\\newpage\n")).collect();
+        format!("\\documentclass{{article}}\n\\begin{{document}}\n{marker}\n{pages}\\end{{document}}\n").into_bytes()
+    }
+
+    #[test]
+    fn streams_partial_pages_and_gives_up_when_superseded() {
+        let Some(texlive) = TexLive::discover().map(Arc::new) else { return };
+        let texlive = Some(texlive);
+        let mut session = Session::new(texlive.clone(), build_format(&texlive).unwrap());
+
+        let partials = Arc::new(Mutex::new(Vec::new()));
+        let sink = partials.clone();
+        let never: Cancelled = Arc::new(|| false);
+        let partial: Partial = Arc::new(move |output: Output| sink.lock().unwrap().push(output));
+        let full = session.typeset(long_document("First."), never.clone(), partial).unwrap();
+        let partials = partials.lock().unwrap();
+        assert!(!partials.is_empty(), "a long run shows pages before it ends");
+        for output in partials.iter() {
+            assert!(output.pages < full.pages);
+            assert!(output.pdf.starts_with(b"%PDF") && output.pdf.ends_with(b"%%EOF\n"));
+        }
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let counter = calls.clone();
+        let superseded: Cancelled = Arc::new(move || counter.fetch_add(1, Ordering::Relaxed) >= 3);
+        let quiet: Partial = Arc::new(|_| {});
+        let started = Instant::now();
+        let result = session.typeset(long_document("Second."), superseded, quiet.clone());
+        assert_eq!(result.err().as_deref(), Some("superseded"));
+        assert!(started.elapsed().as_secs_f64() * 1000.0 < full.millis);
+
+        let last = session.typeset(long_document("Third."), never, quiet).unwrap();
+        assert_eq!(last.pages, full.pages);
+        assert!(last.errors.is_empty());
     }
 }

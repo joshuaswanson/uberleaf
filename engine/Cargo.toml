@@ -10,3 +10,9 @@ lopdf = { version = "0.47.0", default-features = false }
 md-5 = "0.10"
 png = { version = "0.18.1", default-features = false }
 regex = "1"
+tar = { version = "0.4.46", optional = true }
+ureq = { version = "2", optional = true }
+xz2 = { version = "0.1.7", features = ["static"], optional = true }
+
+[features]
+fetch = ["dep:ureq", "dep:xz2", "dep:tar"]

@@ -1,38 +1,46 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod log;
+mod export;
 mod overleaf;
 mod realtime;
 mod session;
 mod sync;
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 
 use session::Session;
-use tauri::Manager;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{Emitter, Manager};
 use uberleaf_tex::texlive::TexLive;
 
 enum Job {
-    Typeset { source: String, reply: mpsc::Sender<Result<Vec<u8>, String>> },
+    Typeset { source: String, generation: u64, pages: Channel, reply: mpsc::Sender<Result<Vec<u8>, String>> },
     Load(overleaf::Files),
     Update(String, Vec<u8>),
 }
 
-struct Engine(mpsc::Sender<Job>);
-
-/// The format depends on the engine build, so its cache name carries the version.
-fn format_path(cache: &PathBuf) -> PathBuf {
-    cache.join(format!("pdflatex-{}.fmt", env!("CARGO_PKG_VERSION")))
+struct Engine {
+    jobs: mpsc::Sender<Job>,
+    generation: Arc<AtomicU64>,
 }
 
-fn load_or_build_format(cache: &PathBuf, texlive: &Option<Arc<TexLive>>) -> Result<Vec<u8>, String> {
-    let path = format_path(cache);
+/// The format depends on the engine build and on where its files came from.
+fn format_path(cache: &PathBuf, texlive: &TexLive) -> PathBuf {
+    let source = if texlive.is_local() { "local" } else { "tl2023" };
+    cache.join(format!("pdflatex-{}-{source}.fmt", env!("CARGO_PKG_VERSION")))
+}
+
+fn load_or_build_format(cache: &PathBuf, texlive: &Arc<TexLive>) -> Result<Vec<u8>, String> {
+    let path = format_path(cache, texlive);
     if let Ok(bytes) = std::fs::read(&path) {
         return Ok(bytes);
     }
-    let bytes = session::build_format(texlive)?;
+    texlive.prefetch_format();
+    let bytes = session::build_format(&Some(texlive.clone()))?;
     let _ = std::fs::create_dir_all(cache);
     let _ = std::fs::write(&path, &bytes);
     Ok(bytes)
@@ -54,13 +62,27 @@ fn encode(output: &session::Output) -> Vec<u8> {
     bytes
 }
 
-fn start_engine(cache: PathBuf, sync_map: sync::SyncMap) -> mpsc::Sender<Job> {
+/// Tells the window what the package downloader is doing, for the status line.
+fn package_listener(app: tauri::AppHandle) -> uberleaf_tex::packages::FetchListener {
+    use uberleaf_tex::packages::FetchEvent;
+    Arc::new(move |event| {
+        let message = match event {
+            FetchEvent::Downloading(package) => format!("Downloading {package}…"),
+            FetchEvent::Installed(_) => return,
+            FetchEvent::Failed(package, error) => format!("Could not download {package}: {error}"),
+        };
+        let _ = app.emit("typesetter-status", message);
+    })
+}
+
+fn start_engine(app: tauri::AppHandle, cache: PathBuf, generation: Arc<AtomicU64>, last_pdf: export::LastPdf, sync_map: sync::SyncMap) -> mpsc::Sender<Job> {
     let (sender, jobs) = mpsc::channel::<Job>();
     std::thread::Builder::new()
         .name("typesetter".into())
         .stack_size(256 << 20)
         .spawn(move || {
-            let texlive = TexLive::discover().map(Arc::new);
+            let use_local = std::env::var_os("UBERLEAF_NO_LOCAL_TEXLIVE").is_none();
+            let texlive = Arc::new(TexLive::with_downloads(cache.clone(), use_local, package_listener(app)));
             let mut session: Option<Session> = None;
             let mut project = overleaf::Files::new();
             while let Ok(first) = jobs.recv() {
@@ -87,11 +109,11 @@ fn start_engine(cache: PathBuf, sync_map: sync::SyncMap) -> mpsc::Sender<Job> {
                         }
                     }
                 }
-                let Some(Job::Typeset { source, reply }) = job else { continue };
+                let Some(Job::Typeset { source, generation: mine, pages, reply }) = job else { continue };
                 if session.is_none() {
                     match load_or_build_format(&cache, &texlive) {
                         Ok(format) => {
-                            let mut fresh = Session::new(texlive.clone(), format);
+                            let mut fresh = Session::new(Some(texlive.clone()), format);
                             fresh.load(project.clone());
                             session = Some(fresh);
                         }
@@ -101,9 +123,15 @@ fn start_engine(cache: PathBuf, sync_map: sync::SyncMap) -> mpsc::Sender<Job> {
                         }
                     }
                 }
-                let result = session.as_mut().unwrap().typeset(source.into_bytes()).map(|o| {
-                    sync_map.replace(o.sync.clone());
-                    encode(&o)
+                let current = generation.clone();
+                let cancelled: session::Cancelled = Arc::new(move || current.load(Ordering::Relaxed) != mine);
+                let partial: session::Partial = Arc::new(move |output| {
+                    let _ = pages.send(InvokeResponseBody::Raw(encode(&output)));
+                });
+                let result = session.as_mut().unwrap().typeset(source.into_bytes(), cancelled, partial).map(|output| {
+                    last_pdf.set(output.pdf.clone());
+                    sync_map.replace(output.sync.clone());
+                    encode(&output)
                 });
                 let _ = reply.send(result);
             }
@@ -113,9 +141,10 @@ fn start_engine(cache: PathBuf, sync_map: sync::SyncMap) -> mpsc::Sender<Job> {
 }
 
 #[tauri::command]
-async fn typeset(source: String, engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, String> {
+async fn typeset(source: String, pages: Channel, engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, String> {
     let (reply, result) = mpsc::channel();
-    engine.0.send(Job::Typeset { source, reply }).map_err(|e| e.to_string())?;
+    let generation = engine.generation.fetch_add(1, Ordering::Relaxed) + 1;
+    engine.jobs.send(Job::Typeset { source, generation, pages, reply }).map_err(|e| e.to_string())?;
     let bytes = tauri::async_runtime::spawn_blocking(move || result.recv())
         .await
         .map_err(|e| e.to_string())?
@@ -153,19 +182,19 @@ async fn open_project(id: String, engine: tauri::State<'_, Engine>) -> Result<Op
         })
         .collect();
     files.sort_by(|a, b| a.path.cmp(&b.path));
-    engine.0.send(Job::Load(download.files)).map_err(|e| e.to_string())?;
+    engine.jobs.send(Job::Load(download.files)).map_err(|e| e.to_string())?;
     Ok(OpenedProject { root: download.root, files })
 }
 
 /// Replaces a file the root document reads, such as an `\input` chapter or a `.bib`.
 #[tauri::command]
 fn update_file(path: String, text: String, engine: tauri::State<'_, Engine>) -> Result<(), String> {
-    engine.0.send(Job::Update(path, text.into_bytes())).map_err(|e| e.to_string())
+    engine.jobs.send(Job::Update(path, text.into_bytes())).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn close_project(engine: tauri::State<'_, Engine>) -> Result<(), String> {
-    engine.0.send(Job::Load(overleaf::Files::new())).map_err(|e| e.to_string())
+    engine.jobs.send(Job::Load(overleaf::Files::new())).map_err(|e| e.to_string())
 }
 
 /// Downloads a binary file from a project, like a newly uploaded figure, and hands it to the typesetter.
@@ -177,7 +206,7 @@ async fn fetch_project_file(
     engine: tauri::State<'_, Engine>,
 ) -> Result<(), String> {
     let bytes = overleaf::fetch_file(&project_id, &file_id).await?;
-    engine.0.send(Job::Update(path, bytes)).map_err(|e| e.to_string())
+    engine.jobs.send(Job::Update(path, bytes)).map_err(|e| e.to_string())
 }
 
 fn main() {
@@ -185,8 +214,12 @@ fn main() {
         .manage(realtime::Realtime::default())
         .setup(|app| {
             let cache = app.path().app_cache_dir()?;
+            let generation = Arc::new(AtomicU64::new(0));
+            let last_pdf = export::LastPdf::default();
             let sync_map = sync::SyncMap::default();
-            app.manage(Engine(start_engine(cache, sync_map.clone())));
+            let jobs = start_engine(app.handle().clone(), cache, generation.clone(), last_pdf.clone(), sync_map.clone());
+            app.manage(Engine { jobs, generation });
+            app.manage(last_pdf);
             app.manage(sync_map);
             Ok(())
         })
@@ -198,6 +231,8 @@ fn main() {
             close_project,
             update_file,
             fetch_project_file,
+            export::export_pdf,
+            export::drag_pdf,
             overleaf::overleaf_login,
             overleaf::overleaf_logout,
             overleaf::overleaf_projects,

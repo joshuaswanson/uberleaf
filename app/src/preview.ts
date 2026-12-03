@@ -52,25 +52,41 @@ async function renderPage(doc: pdfjs.PDFDocumentProxy, number: number): Promise<
   return container;
 }
 
-async function render(pdf: Uint8Array, firstChanged: number) {
+/** Redraws pages from `firstChanged` on; a partial result leaves the old pages after its last one in place. */
+async function render(pdf: Uint8Array, firstChanged: number, partial = false) {
   const doc = await pdfjs.getDocument({ data: pdf.slice() }).promise;
   const fresh = await Promise.all(
     Array.from({ length: Math.max(doc.numPages - firstChanged + 1, 0) }, (_, i) => renderPage(doc, firstChanged + i)),
   );
-  const kept = Array.from(pagesEl.children).slice(0, firstChanged - 1);
-  pagesEl.replaceChildren(...kept, ...fresh);
+  const old = Array.from(pagesEl.children);
+  const tail = partial ? old.slice(doc.numPages) : [];
+  pagesEl.replaceChildren(...old.slice(0, firstChanged - 1), ...fresh, ...tail);
   shownPages = doc.numPages;
   await doc.destroy();
 }
 
-/** Pages up to the one typesetting resumed after are unchanged, so only later ones are redrawn. */
-export async function showPdf(pdf: Uint8Array, resumedAfter: number) {
-  latest = pdf;
-  await render(pdf, shownPages === 0 ? 1 : resumedAfter + 1);
+let drawing: Promise<void> = Promise.resolve();
+let drawnRun = -1;
+let drawnInRun = 0;
+
+/**
+ * Pages up to the one typesetting resumed after are unchanged, and pages an earlier partial
+ * result of the same run already drew are final, so only the rest are redrawn.
+ */
+export function showPdf(pdf: Uint8Array, resumedAfter: number, run = -1, partial = false): Promise<void> {
+  drawing = drawing.then(async () => {
+    const settled = run === drawnRun ? Math.max(drawnInRun, resumedAfter) : resumedAfter;
+    if (!partial) latest = pdf;
+    await render(pdf, shownPages === 0 ? 1 : settled + 1, partial);
+    drawnRun = run;
+    drawnInRun = shownPages;
+  }).catch(() => {});
+  return drawing;
 }
 
 export function resetPreview() {
   shownPages = 0;
+  drawnRun = -1;
   desk.scrollTo(0, 0);
 }
 

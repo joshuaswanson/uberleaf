@@ -9,3 +9,5 @@ pub mod synctex;
 pub mod t1subset;
 pub mod tex;
 pub mod texlive;
+#[cfg(feature = "fetch")]
+pub mod packages;

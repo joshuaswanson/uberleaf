@@ -19,7 +19,11 @@ pub struct ExtState {
     pub snapshots: Option<crate::snapshot::SnapshotSink>,
     pub sync: crate::synctex::SyncState,
     pub images: crate::images::ImageState,
+    pub page_hook: Option<PageHook>,
 }
+
+/// Called at each page boundary; returning true abandons the run.
+pub type PageHook = std::sync::Arc<dyn Fn(&mut Tex) -> bool + Send + Sync>;
 
 /// The deflate stream of the PDF stream being written, with its level and
 /// whether a stream is open. Streams never span a page boundary, where
@@ -240,6 +244,11 @@ impl Tex {
             let mut snapshots = sink.lock().unwrap();
             let snapshot = self.snapshot(snapshots.last());
             snapshots.push(snapshot);
+        }
+        if let Some(hook) = self.rt.ext.page_hook.clone() {
+            if hook(self) {
+                std::panic::panic_any(crate::runtime::Cancelled);
+            }
         }
     }
 

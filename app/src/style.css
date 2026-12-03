@@ -75,3 +75,72 @@ body { display: grid; grid-template-rows: auto 1fr; }
 }
 
 .problems button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.title { display: flex; align-items: baseline; gap: 0.9rem; }
+
+button { font: inherit; color: inherit; }
+
+.projects-toggle, .quiet, .primary {
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+  border-radius: 5px;
+  padding: 0.15rem 0.55rem;
+}
+
+.projects-toggle { border: 1px solid var(--rule); background: #fff; }
+.projects-toggle[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+
+.quiet { border: none; background: none; color: var(--muted); }
+.quiet:hover { color: var(--ink); }
+
+.primary { border: none; background: var(--accent); color: #fff; padding: 0.45rem 0.9rem; }
+
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.workspace { position: relative; }
+
+.projects {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: min(26rem, 50%);
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-right: 1px solid var(--rule);
+  box-shadow: 8px 0 24px rgba(27, 31, 39, 0.1);
+}
+
+.projects[hidden] { display: none; }
+
+.projects-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 0.9rem 1rem 0.6rem;
+}
+
+.projects-head h2 { margin: 0; font-size: 15px; }
+
+.projects-body { overflow-y: auto; min-height: 0; flex: 1; }
+
+.projects-body p { margin: 0; padding: 0 1rem 1rem; color: var(--muted); line-height: 1.5; }
+.projects-body .primary { margin: 0 1rem; }
+
+.project-list { list-style: none; margin: 0; padding: 0 0 1rem; }
+
+.project-list button {
+  all: unset;
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0.55rem 1rem;
+  cursor: pointer;
+}
+
+.project-list button:hover { background: rgba(36, 67, 196, 0.06); }
+.project-list button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.project-list button[aria-current="true"] { box-shadow: inset 3px 0 var(--accent); }
+
+.project-name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-meta { display: block; margin-top: 0.1rem; color: var(--muted); font-size: 12px; }

@@ -5,6 +5,7 @@ import { stex } from "@codemirror/legacy-modes/mode/stex";
 import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import sample from "./sample.tex?raw";
+import { closeProjects, initProjects, type Project } from "./projects";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
@@ -19,7 +20,8 @@ const status = document.getElementById("status")!;
 const pagesEl = document.getElementById("pages")!;
 const problemsEl = document.getElementById("problems")!;
 const desk = document.getElementById("desk")!;
-const draftKey = "uberleaf:draft";
+const fileEl = document.getElementById("file")!;
+let draftKey = "uberleaf:draft";
 
 const editor = new EditorView({
   doc: localStorage.getItem(draftKey) ?? sample,
@@ -135,6 +137,23 @@ function requestTypeset() {
     void typeset();
   }
 }
+
+async function openProject(project: Project) {
+  setStatus(`Downloading ${project.name}`, "busy");
+  try {
+    const opened = await invoke<{ root: string; source: string }>("open_project", { id: project.id });
+    draftKey = `uberleaf:draft:${project.id}`;
+    fileEl.textContent = `${project.name} / ${opened.root}`;
+    fileEl.title = "Edits stay on this Mac until syncing with Overleaf is built";
+    shownPages = 0;
+    closeProjects();
+    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: opened.source } });
+  } catch (error) {
+    setStatus(`Couldn't open ${project.name}: ${error}`, "failed");
+  }
+}
+
+initProjects((project) => void openProject(project));
 
 setStatus("Preparing LaTeX (the first launch builds the format, about half a minute)", "busy");
 void typeset();

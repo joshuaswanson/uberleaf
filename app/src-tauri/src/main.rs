@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod overleaf;
 mod session;
 
 use std::path::PathBuf;
@@ -10,9 +11,9 @@ use session::Session;
 use tauri::Manager;
 use uberleaf_tex::texlive::TexLive;
 
-struct Job {
-    source: String,
-    reply: mpsc::Sender<Result<Vec<u8>, String>>,
+enum Job {
+    Typeset { source: String, reply: mpsc::Sender<Result<Vec<u8>, String>> },
+    Load(overleaf::Files),
 }
 
 struct Engine(mpsc::Sender<Job>);
@@ -55,23 +56,41 @@ fn start_engine(cache: PathBuf) -> mpsc::Sender<Job> {
         .stack_size(256 << 20)
         .spawn(move || {
             let texlive = TexLive::discover().map(Arc::new);
-            let mut session = None;
-            while let Ok(mut job) = jobs.recv() {
-                while let Ok(newer) = jobs.try_recv() {
-                    let _ = job.reply.send(Err("superseded".into()));
-                    job = newer;
+            let mut session: Option<Session> = None;
+            let mut project = overleaf::Files::new();
+            while let Ok(first) = jobs.recv() {
+                let mut job: Option<Job> = None;
+                for next in std::iter::once(first).chain(jobs.try_iter()) {
+                    match next {
+                        Job::Load(files) => {
+                            if let Some(session) = session.as_mut() {
+                                session.load(files.clone());
+                            }
+                            project = files;
+                        }
+                        typeset => {
+                            if let Some(Job::Typeset { reply, .. }) = job.replace(typeset) {
+                                let _ = reply.send(Err("superseded".into()));
+                            }
+                        }
+                    }
                 }
+                let Some(Job::Typeset { source, reply }) = job else { continue };
                 if session.is_none() {
                     match load_or_build_format(&cache, &texlive) {
-                        Ok(format) => session = Some(Session::new(texlive.clone(), format)),
+                        Ok(format) => {
+                            let mut fresh = Session::new(texlive.clone(), format);
+                            fresh.load(project.clone());
+                            session = Some(fresh);
+                        }
                         Err(e) => {
-                            let _ = job.reply.send(Err(e));
+                            let _ = reply.send(Err(e));
                             continue;
                         }
                     }
                 }
-                let result = session.as_mut().unwrap().typeset(job.source.into_bytes()).map(|o| encode(&o));
-                let _ = job.reply.send(result);
+                let result = session.as_mut().unwrap().typeset(source.into_bytes()).map(|o| encode(&o));
+                let _ = reply.send(result);
             }
         })
         .expect("cannot start the typesetter thread");
@@ -81,12 +100,27 @@ fn start_engine(cache: PathBuf) -> mpsc::Sender<Job> {
 #[tauri::command]
 async fn typeset(source: String, engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, String> {
     let (reply, result) = mpsc::channel();
-    engine.0.send(Job { source, reply }).map_err(|e| e.to_string())?;
+    engine.0.send(Job::Typeset { source, reply }).map_err(|e| e.to_string())?;
     let bytes = tauri::async_runtime::spawn_blocking(move || result.recv())
         .await
         .map_err(|e| e.to_string())?
         .map_err(|e| e.to_string())??;
     Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[derive(serde::Serialize)]
+struct OpenedProject {
+    root: String,
+    source: String,
+}
+
+/// Downloads a project, hands its files to the typesetter, and returns the root document.
+#[tauri::command]
+async fn open_project(id: String, engine: tauri::State<'_, Engine>) -> Result<OpenedProject, String> {
+    let download = overleaf::download_project(&id).await?;
+    let source = String::from_utf8_lossy(&download.files[&download.root]).into_owned();
+    engine.0.send(Job::Load(download.files)).map_err(|e| e.to_string())?;
+    Ok(OpenedProject { root: download.root, source })
 }
 
 fn main() {
@@ -96,7 +130,13 @@ fn main() {
             app.manage(Engine(start_engine(cache)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![typeset])
+        .invoke_handler(tauri::generate_handler![
+            typeset,
+            open_project,
+            overleaf::overleaf_login,
+            overleaf::overleaf_logout,
+            overleaf::overleaf_projects
+        ])
         .run(tauri::generate_context!())
         .expect("error while running uberleaf");
 }

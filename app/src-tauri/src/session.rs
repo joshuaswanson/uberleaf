@@ -34,6 +34,7 @@ pub struct Session {
     snapshots: SnapshotSink,
     source: Vec<u8>,
     carried: HashMap<String, Arc<Vec<u8>>>,
+    project: HashMap<String, Arc<Vec<u8>>>,
 }
 
 fn vfs(texlive: &Option<Arc<TexLive>>) -> Vfs {
@@ -80,16 +81,26 @@ impl Session {
             snapshots: Arc::new(Mutex::new(Vec::new())),
             source: Vec::new(),
             carried: HashMap::new(),
+            project: HashMap::new(),
         }
+    }
+
+    /// Starts over with another project's files; the next `typeset` is a full run.
+    pub fn load(&mut self, project: HashMap<String, Arc<Vec<u8>>>) {
+        self.tex = None;
+        self.snapshots.lock().unwrap().clear();
+        self.source.clear();
+        self.carried.clear();
+        self.project = project;
     }
 
     fn fresh_engine(&self, source: &[u8]) -> Tex {
         let mut vfs = vfs(&self.texlive);
         vfs.files.insert("pdflatex.fmt".into(), self.format.clone());
-        vfs.files.insert(MAIN.into(), Arc::new(source.to_vec()));
-        for (name, bytes) in &self.carried {
+        for (name, bytes) in self.project.iter().chain(&self.carried) {
             vfs.files.insert(name.clone(), bytes.clone());
         }
+        vfs.files.insert(MAIN.into(), Arc::new(source.to_vec()));
         Tex::new(Runtime::new(vfs, JOB_INPUT.as_bytes()))
     }
 

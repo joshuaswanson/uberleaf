@@ -7,3 +7,5 @@ pub mod snapshot;
 pub mod t1subset;
 pub mod tex;
 pub mod texlive;
+#[cfg(feature = "fetch")]
+pub mod packages;

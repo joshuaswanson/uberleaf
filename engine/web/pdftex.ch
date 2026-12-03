@@ -110,10 +110,13 @@ Expansion depth limit, which pdfTeX expects from TeX Live's tex.ch.
 @!expand_depth_count:integer;
 @!quoted_filename:boolean; {current file name is quoted}
 @!stop_at_space:boolean; {whether |more_name| returns false for space}
+@!resuming:boolean; {|main_control| continues from a saved state}
+@!pages_at_safe_point:integer; {|total_pages| when |at_safe_point| last ran}
 
 @ @<Set init...@>=interaction:=error_stop_mode;
 expand_depth:=10000; expand_depth_count:=0;
 stop_at_space:=true;
+resuming:=false; pages_at_safe_point:=0;
 @z
 
 @x
@@ -293,4 +296,18 @@ end else
     kpse_init_prog('PDFTEX', fixed_pk_resolution, nil, nil);
 kpse_set_program_enabled (kpse_pk_format, 1, kpse_src_compile);
 @y
+@z
+
+The top of the main loop, right after a page is shipped out, is where the
+host may save the whole state and later continue from it.
+@x
+begin if every_job<>null then begin_token_list(every_job,every_job_text);
+big_switch: get_x_token;@/
+@y
+begin if resuming then resuming:=false
+else if every_job<>null then begin_token_list(every_job,every_job_text);
+big_switch: if total_pages<>pages_at_safe_point then
+  begin pages_at_safe_point:=total_pages; at_safe_point;
+  end;
+get_x_token;@/
 @z

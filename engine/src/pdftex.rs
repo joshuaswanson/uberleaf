@@ -131,6 +131,8 @@ pub struct Tex {
     pub expanddepthcount: i32,
     pub quotedfilename: bool,
     pub stopatspace: bool,
+    pub resuming: bool,
+    pub pagesatsafepoint: i32,
     pub deletionsallowed: bool,
     pub setboxallowed: bool,
     pub history: i32,
@@ -709,6 +711,8 @@ impl Tex {
             expanddepthcount: 0,
             quotedfilename: false,
             stopatspace: false,
+            resuming: false,
+            pagesatsafepoint: 0,
             deletionsallowed: false,
             setboxallowed: false,
             history: 0,
@@ -1406,6 +1410,8 @@ impl Tex {
         self.expanddepth = 10000;
         self.expanddepthcount = 0;
         self.stopatspace = true;
+        self.resuming = false;
+        self.pagesatsafepoint = 0;
         self.deletionsallowed = true;
         self.setboxallowed = true;
         self.errorcount = 0;
@@ -39914,12 +39920,20 @@ impl Tex {
         'sm1362: loop {
             match pc_sm1362 {
                 0 => {
-                    if (self.eqtb[112165].hh_rh() != 0) {
-                        self.begintokenlist(self.eqtb[112165].hh_rh(), 12);
+                    if self.resuming {
+                        self.resuming = false;
+                    } else {
+                        if (self.eqtb[112165].hh_rh() != 0) {
+                            self.begintokenlist(self.eqtb[112165].hh_rh(), 12);
+                        }
                     }
                     pc_sm1362 = 1;
                 }
                 1 => {
+                    if (self.totalpages != self.pagesatsafepoint) {
+                        { let __v = self.totalpages; self.pagesatsafepoint = __v; }
+                        self.ext_atsafepoint();
+                    }
                     self.getxtoken();
                     pc_sm1362 = 2;
                 }

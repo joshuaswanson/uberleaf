@@ -6,7 +6,7 @@ use crate::pdftex::{Tex, POOLSIZE};
 #[derive(Clone, Default)]
 pub struct ExtState {
     pub start_time: i64,
-    pub glyph_unicode: std::collections::BTreeMap<Vec<u8>, GlyphUnicode>,
+    pub glyph_unicode: std::sync::Arc<std::collections::BTreeMap<Vec<u8>, GlyphUnicode>>,
     pub page: crate::pdfstate::PageState,
     pub obj_tree: std::collections::HashMap<(i32, i32), i32>,
     pub job_id: Option<String>,
@@ -16,6 +16,7 @@ pub struct ExtState {
     pub packet: (usize, usize, usize),
     pub packet_stack: Vec<((usize, usize, usize), i32)>,
     pub last_match: Option<(Vec<u8>, Vec<Option<(usize, usize)>>)>,
+    pub snapshots: Option<crate::snapshot::SnapshotSink>,
 }
 
 /// The deflate stream of the PDF stream being written. Streams never span a
@@ -231,6 +232,14 @@ impl Tex {
 
     }
 
+    pub fn ext_atsafepoint(&mut self) {
+        if let Some(sink) = self.rt.ext.snapshots.clone() {
+            let mut snapshots = sink.lock().unwrap();
+            let snapshot = self.snapshot(snapshots.last());
+            snapshots.push(snapshot);
+        }
+    }
+
     pub fn ext_avlfindobj(&mut self, a0: i32, a1: i32, a2: i32) -> i32 {
         let key = if a2 > 0 { -a1 } else { a1 };
         self.rt.ext.obj_tree.get(&(a0, key)).copied().unwrap_or(0)
@@ -330,7 +339,7 @@ impl Tex {
                 GlyphUnicode { code: value as i32, seq: Vec::new() }
             }
         };
-        self.rt.ext.glyph_unicode.insert(glyph, entry);
+        std::sync::Arc::make_mut(&mut self.rt.ext.glyph_unicode).insert(glyph, entry);
     }
 
     pub fn ext_deleteimage(&mut self, a0: i32) {
@@ -804,7 +813,7 @@ impl Tex {
             let name = self.undump_bytes();
             let code = self.undump_int();
             let seq = if code == UNI_STRING { self.undump_bytes() } else { Vec::new() };
-            self.rt.ext.glyph_unicode.insert(name, GlyphUnicode { code, seq });
+            std::sync::Arc::make_mut(&mut self.rt.ext.glyph_unicode).insert(name, GlyphUnicode { code, seq });
         }
     }
 
@@ -842,12 +851,7 @@ impl Tex {
             return;
         }
         let digits = a0.to_string();
-        let out = self.rt.output_bytes(self.pdffile);
-        let start = a1 as usize;
-        if out.len() < start + digits.len() {
-            out.resize(start + digits.len(), b' ');
-        }
-        out[start..start + digits.len()].copy_from_slice(digits.as_bytes());
+        self.rt.output_bytes(self.pdffile).overwrite(a1 as usize, digits.as_bytes());
     }
 
     pub fn ext_writezip(&mut self, a0: bool) {

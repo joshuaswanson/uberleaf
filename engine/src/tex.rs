@@ -28,14 +28,6 @@ pub const FILENAMESIZE: i32 = 40;
 pub const POOLNAME: &[u8] = b"TeXformats:TEX.POOL                     ";
 
 #[derive(Clone, Copy, Default, Debug, PartialEq)]
-pub struct RFourquarters {
-    pub b0: i32,
-    pub b1: i32,
-    pub b2: i32,
-    pub b3: i32,
-}
-
-#[derive(Clone, Copy, Default, Debug, PartialEq)]
 pub struct RListstaterecord {
     pub modefield: i32,
     pub headfield: i32,
@@ -186,7 +178,7 @@ pub struct Tex {
     pub fontinfo: PArr<MemoryWord>,
     pub fmemptr: i32,
     pub fontptr: i32,
-    pub fontcheck: PArr<RFourquarters>,
+    pub fontcheck: PArr<FourQuarters>,
     pub fontsize: PArr<i32>,
     pub fontdsize: PArr<i32>,
     pub fontparams: PArr<u16>,
@@ -210,7 +202,7 @@ pub struct Tex {
     pub kernbase: PArr<i32>,
     pub extenbase: PArr<i32>,
     pub parambase: PArr<i32>,
-    pub nullcharacter: RFourquarters,
+    pub nullcharacter: FourQuarters,
     pub totalpages: i32,
     pub maxv: i32,
     pub maxh: i32,
@@ -246,7 +238,7 @@ pub struct Tex {
     pub adjusttail: i32,
     pub packbeginline: i32,
     pub emptyfield: TwoHalves,
-    pub nulldelimiter: RFourquarters,
+    pub nulldelimiter: FourQuarters,
     pub curmlist: i32,
     pub curstyle: i32,
     pub cursize: i32,
@@ -254,7 +246,7 @@ pub struct Tex {
     pub mlistpenalties: bool,
     pub curf: i32,
     pub curc: i32,
-    pub curi: RFourquarters,
+    pub curi: FourQuarters,
     pub magicoffset: i32,
     pub curalign: i32,
     pub curspan: i32,
@@ -354,8 +346,8 @@ pub struct Tex {
     pub insertpenalties: i32,
     pub outputactive: bool,
     pub mainf: i32,
-    pub maini: RFourquarters,
-    pub mainj: RFourquarters,
+    pub maini: FourQuarters,
+    pub mainj: FourQuarters,
     pub maink: i32,
     pub mainp: i32,
     pub mains: i32,
@@ -506,7 +498,7 @@ impl Tex {
             fontinfo: PArr::new(0, 20000, MemoryWord::default()),
             fmemptr: 0,
             fontptr: 0,
-            fontcheck: PArr::new(0, 75, RFourquarters::default()),
+            fontcheck: PArr::new(0, 75, FourQuarters::default()),
             fontsize: PArr::new(0, 75, 0),
             fontdsize: PArr::new(0, 75, 0),
             fontparams: PArr::new(0, 75, 0),
@@ -530,7 +522,7 @@ impl Tex {
             kernbase: PArr::new(0, 75, 0),
             extenbase: PArr::new(0, 75, 0),
             parambase: PArr::new(0, 75, 0),
-            nullcharacter: RFourquarters::default(),
+            nullcharacter: FourQuarters::default(),
             totalpages: 0,
             maxv: 0,
             maxh: 0,
@@ -566,7 +558,7 @@ impl Tex {
             adjusttail: 0,
             packbeginline: 0,
             emptyfield: TwoHalves::default(),
-            nulldelimiter: RFourquarters::default(),
+            nulldelimiter: FourQuarters::default(),
             curmlist: 0,
             curstyle: 0,
             cursize: 0,
@@ -574,7 +566,7 @@ impl Tex {
             mlistpenalties: false,
             curf: 0,
             curc: 0,
-            curi: RFourquarters::default(),
+            curi: FourQuarters::default(),
             magicoffset: 0,
             curalign: 0,
             curspan: 0,
@@ -674,8 +666,8 @@ impl Tex {
             insertpenalties: 0,
             outputactive: false,
             mainf: 0,
-            maini: RFourquarters::default(),
-            mainj: RFourquarters::default(),
+            maini: FourQuarters::default(),
+            mainj: FourQuarters::default(),
             maink: 0,
             mainp: 0,
             mains: 0,
@@ -9841,7 +9833,7 @@ impl Tex {
         let mut b: i32 = 0;
         let mut c: i32 = 0;
         let mut d: i32 = 0;
-        let mut qw: RFourquarters = RFourquarters::default();
+        let mut qw: FourQuarters = FourQuarters::default();
         let mut sw: i32 = 0;
         let mut bchlabel: i32 = 0;
         let mut bchar: i32 = 0;
@@ -11828,7 +11820,7 @@ impl Tex {
         let mut g: i32 = 0;
         let mut o: i32 = 0;
         let mut f: i32 = 0;
-        let mut i: RFourquarters = RFourquarters::default();
+        let mut i: FourQuarters = FourQuarters::default();
         let mut hd: i32 = 0;
         let mut __result: i32 = 0;
         let mut pc_sm279: i32 = 0;
@@ -12398,7 +12390,7 @@ impl Tex {
     }
 
     pub fn charbox(&mut self, mut f: i32, mut c: i32) -> i32 {
-        let mut q: RFourquarters = RFourquarters::default();
+        let mut q: FourQuarters = FourQuarters::default();
         let mut hd: i32 = 0;
         let mut b: i32 = 0;
         let mut p: i32 = 0;
@@ -12426,7 +12418,7 @@ impl Tex {
     }
 
     pub fn heightplusdepth(&mut self, mut f: i32, mut c: i32) -> i32 {
-        let mut q: RFourquarters = RFourquarters::default();
+        let mut q: FourQuarters = FourQuarters::default();
         let mut hd: i32 = 0;
         let mut __result: i32 = 0;
         { let __v = self.fontinfo[(self.charbase[f] + c)].qqqq(); q = __v; }
@@ -12446,9 +12438,9 @@ impl Tex {
         let mut n: i32 = 0;
         let mut u: i32 = 0;
         let mut w: i32 = 0;
-        let mut q: RFourquarters = RFourquarters::default();
+        let mut q: FourQuarters = FourQuarters::default();
         let mut hd: i32 = 0;
-        let mut r: RFourquarters = RFourquarters::default();
+        let mut r: FourQuarters = FourQuarters::default();
         let mut z: i32 = 0;
         let mut largeattempt: bool = false;
         let mut __result: i32 = 0;
@@ -12865,7 +12857,7 @@ impl Tex {
         let mut a: i32 = 0;
         let mut c: i32 = 0;
         let mut f: i32 = 0;
-        let mut i: RFourquarters = RFourquarters::default();
+        let mut i: FourQuarters = FourQuarters::default();
         let mut s: i32 = 0;
         let mut h: i32 = 0;
         let mut delta: i32 = 0;
@@ -13072,7 +13064,7 @@ impl Tex {
         let mut y: i32 = 0;
         let mut z: i32 = 0;
         let mut c: i32 = 0;
-        let mut i: RFourquarters = RFourquarters::default();
+        let mut i: FourQuarters = FourQuarters::default();
         let mut shiftup: i32 = 0;
         let mut shiftdown: i32 = 0;
         let mut __result: i32 = 0;
@@ -15353,7 +15345,7 @@ impl Tex {
     pub fn reconstitute(&mut self, mut j: i32, mut n: i32, mut bchar: i32, mut hchar: i32) -> i32 {
         let mut p: i32 = 0;
         let mut t: i32 = 0;
-        let mut q: RFourquarters = RFourquarters::default();
+        let mut q: FourQuarters = FourQuarters::default();
         let mut currh: i32 = 0;
         let mut testchar: i32 = 0;
         let mut w: i32 = 0;
@@ -19208,7 +19200,7 @@ impl Tex {
         let mut x: i32 = 0;
         let mut w: i32 = 0;
         let mut delta: i32 = 0;
-        let mut i: RFourquarters = RFourquarters::default();
+        let mut i: FourQuarters = FourQuarters::default();
         self.scancharnum();
         { let __v = self.eqtb[3934].hh_rh(); f = __v; }
         { let __v = self.newcharacter(f, self.curval); p = __v; }
@@ -21368,7 +21360,7 @@ impl Tex {
         let mut p: i32 = 0;
         let mut q: i32 = 0;
         let mut x: i32 = 0;
-        let mut w: RFourquarters = RFourquarters::default();
+        let mut w: FourQuarters = FourQuarters::default();
         if (self.saveptr != 0) {
             if (self.interaction == 3) {
             }
@@ -22967,7 +22959,7 @@ impl Tex {
         let mut p: i32 = 0;
         let mut q: i32 = 0;
         let mut x: i32 = 0;
-        let mut w: RFourquarters = RFourquarters::default();
+        let mut w: FourQuarters = FourQuarters::default();
         let mut __result: bool = false;
         let mut pc_sm687: i32 = 0;
         'sm687: loop {

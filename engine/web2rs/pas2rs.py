@@ -17,6 +17,7 @@ RUST_KEYWORDS = {
 }
 
 VARIANT_RECORDS = {"memoryword": "MemoryWord", "twohalves": "TwoHalves"}
+RUNTIME_RECORDS = {**VARIANT_RECORDS, "fourquarters": "FourQuarters"}
 
 
 def rust_ident(name):
@@ -110,7 +111,8 @@ def storage_of(t):
     if t.kind == "file":
         return "i32"
     if t.kind == "array":
-        return f"PArr<{storage_of(t.elem)}>"
+        container = "DArr" if t.name == "dynamic" else "PArr"
+        return f"{container}<{storage_of(t.elem)}>"
     raise TypeError(t)
 
 
@@ -126,7 +128,7 @@ def scalar_rust(t):
 
 
 def record_rust_name(t):
-    return VARIANT_RECORDS.get(t.name) or "R" + t.name[:1].upper() + t.name[1:]
+    return RUNTIME_RECORDS.get(t.name) or "R" + t.name[:1].upper() + t.name[1:]
 
 
 def default_value(t):
@@ -142,6 +144,8 @@ def default_value(t):
         elem_default = default_value(t.elem)
         if storage_of(t.elem) in ("u8", "u16"):
             elem_default = "0"
+        if t.name == "dynamic":
+            return f"DArr::new({elem_default})"
         return f"PArr::new({t.lo}, {t.hi}, {elem_default})"
     raise TypeError(t)
 
@@ -273,7 +277,10 @@ class Parser:
         while self.at("id") and self.at("sym", "=", 1):
             name = self.ident()
             self.expect("sym", "=")
-            self.types[name] = self.type_expr(name)
+            t = self.type_expr(name)
+            if t.kind == "array" and t.name == "dynamic":
+                t = INT
+            self.types[name] = t
             self.expect("sym", ";")
 
     def type_expr(self, name=""):
@@ -569,10 +576,10 @@ class Parser:
 
 # ---------------------------------------------------------------- code generation
 
-BUILTIN_FUNCS = {"abs", "odd", "chr", "ord", "round", "trunc", "eof", "eoln", "erstat"}
+BUILTIN_FUNCS = {"abs", "odd", "chr", "ord", "round", "trunc", "eof", "eoln", "erstat", "getc"}
 BUILTIN_PROCS = {
     "read", "readln", "write", "writeln", "reset", "rewrite", "get", "put", "close",
-    "break", "breakin",
+    "break", "breakin", "secondsandmicros",
 }
 
 
@@ -597,7 +604,7 @@ class Gen:
             self.collect_records(t)
 
     def collect_records(self, t):
-        if t.kind == "record" and t.name not in VARIANT_RECORDS:
+        if t.kind == "record" and t.name not in RUNTIME_RECORDS:
             self.records[t.name] = t
             for _, ftype in t.fields:
                 self.collect_records(ftype)
@@ -651,7 +658,7 @@ class Gen:
         if kind == "un":
             code, t, has_call = self.expr(e[2])
             if e[1] == "not":
-                return f"!({code})", BOOL, has_call
+                return f"!({self.coerce(code, t, BOOL)})", BOOL, has_call
             return f"-({code})", t, has_call
         if kind == "bin":
             return self.binary(e)
@@ -680,7 +687,14 @@ class Gen:
         has_call = lcall or rcall
         if op in ("and", "or"):
             sym = "&&" if op == "and" else "||"
+            lcode = self.coerce(lcode, lt, BOOL)
+            rcode = self.coerce(rcode, rt, BOOL)
             return f"({lcode} {sym} {rcode})", BOOL, has_call
+        if (lt.kind == "bool") != (rt.kind == "bool"):
+            lcode = self.coerce(lcode, lt, INT)
+            rcode = self.coerce(rcode, rt, INT)
+            lt = INT if lt.kind == "bool" else lt
+            rt = INT if rt.kind == "bool" else rt
         is_real = lt.kind == "real" or rt.kind == "real" or op == "/"
         if is_real:
             if lt.kind != "real":
@@ -730,11 +744,22 @@ class Gen:
             return f"{{ {lets} {method}({', '.join(temps)}) }}", True
         return f"{method}({', '.join(arg_codes)})", any_call
 
+    def condition(self, e):
+        code, t, _ = self.expr(e)
+        return self.coerce(code, t, BOOL)
+
     def coerce(self, code, from_t, to_t):
-        if to_t.kind == "real" and from_t.kind != "real":
+        """Convert between scalar kinds the way TeX Live's C translation does."""
+        src, dst = from_t.kind, to_t.kind
+        integral = ("int", "char")
+        if dst == "real" and src != "real":
             return f"({code} as f64)"
-        if to_t.kind == "array" and from_t.kind == "str":
-            return code
+        if dst in integral and src == "real":
+            return f"(({code}) as i32)"
+        if dst in integral and src == "bool":
+            return f"(({code}) as i32)"
+        if dst == "bool" and src in integral:
+            return f"(({code}) != 0)"
         return code
 
     def builtin_func(self, name, args):
@@ -753,6 +778,8 @@ class Gen:
             return f"rt_round({code})", INT, has_call
         if name == "trunc":
             return f"(({code}).trunc() as i32)", INT, has_call
+        if name == "getc":
+            return f"self.rt_getc({code})", INT, True
         if name in ("eof", "eoln", "erstat"):
             return f"self.rt_{name}({code})", BOOL if name != "erstat" else INT, True
         raise NameError(name)
@@ -832,13 +859,16 @@ class Gen:
             if how == "routine" and info.params is not None:
                 raise TypeError(f"assignment to routine {target[1]}")
         lets, base, t, path = self.access(target, write=True)
+        if value[0] == "call" and value[1] == "xreallocarray":
+            size, _, _ = self.expr(value[2][2])
+            return f"{{ let n = {size}; {base}.ensure_len(n + 1); }}"
         vcode, vt, vcall = self.expr(value)
         if t.kind == "array" and vt.kind == "str":
             return f"{base}.assign_str({vcode});"
         if t.kind == "array" and vt.kind == "array":
             return f"{base}.clone_from(&{vcode});"
-        if t.kind == "real" and vt.kind != "real":
-            vcode = f"({vcode} as f64)"
+        if t.kind in ("int", "char", "real", "bool"):
+            vcode = self.coerce(vcode, vt, t)
         out = []
         if vcall or lets or "self." in vcode:
             out.append(f"let __v = {vcode};")
@@ -918,16 +948,16 @@ class Gen:
         if kind == "call":
             return pad + self.call_stmt(s[1], s[2]) + "\n"
         if kind == "if":
-            cond, _, _ = self.expr(s[1])
+            cond = self.condition(s[1])
             out = f"{pad}if {cond} {{\n{self.stmt(s[2], indent + 1)}{pad}}}"
             if s[3] is not None:
                 out += f" else {{\n{self.stmt(s[3], indent + 1)}{pad}}}"
             return out + "\n"
         if kind == "while":
-            cond, _, _ = self.expr(s[1])
+            cond = self.condition(s[1])
             return f"{pad}while {cond} {{\n{self.stmt(s[2], indent + 1)}{pad}}}\n"
         if kind == "repeat":
-            cond, _, _ = self.expr(s[2])
+            cond = self.condition(s[2])
             body = self.stmt_list(s[1], indent + 1)
             return f"{pad}loop {{\n{body}{pad}    if {cond} {{ break; }}\n{pad}}}\n"
         if kind == "for":
@@ -1054,6 +1084,10 @@ class Gen:
                 fname = f"&{fname}.to_bytes()"
             mode, _, _ = self.expr(args[2])
             return f"self.rt_{name}({handle}, {fname}, {mode});"
+        if name == "secondsandmicros":
+            targets = [self.access(a, write=True)[1] for a in args]
+            return (f"{{ let (__s, __m) = self.rt_seconds_and_micros(); "
+                    f"{targets[0]} = __s; {targets[1]} = __m; }}")
         if name == "breakin":
             handle, _ = self.file_arg(args[0])
             return f"self.rt_breakin({handle});"
@@ -1203,6 +1237,16 @@ def rust_bytes(s):
     return f'b"{escaped}"'
 
 
+def load_externs():
+    from externs import SIGNATURES
+    codes = {"i": INT, "b": BOOL, "s": STR}
+    return {
+        name: Routine(name, [(f"a{k}", codes[c], False) for k, c in enumerate(params)],
+                      codes[result] if result else None, extern=True)
+        for name, (params, result) in SIGNATURES.items()
+    }
+
+
 def main():
     discover = "--discover" in sys.argv
     args = [a for a in sys.argv[1:] if not a.startswith("--")]
@@ -1211,7 +1255,7 @@ def main():
         text = f.read()
     parser = Parser(lex(text))
     parser.program()
-    gen = Gen(parser, set(parser.program_labels), discover=discover)
+    gen = Gen(parser, set(parser.program_labels), externs=load_externs(), discover=discover)
     code = gen.generate()
     if gen.unknown:
         for name, users in sorted(gen.unknown.items()):

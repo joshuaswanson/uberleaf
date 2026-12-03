@@ -1,8 +1,10 @@
 use std::collections::HashMap;
 use std::ops::{Index, IndexMut};
 use std::path::PathBuf;
+use std::sync::Arc;
 
-use crate::tex::{RFourquarters, Tex};
+use crate::texlive::{SearchKind, TexLive};
+
 
 /// Unwinds to a program-level label of TeX's main body (`goto end_of_TEX`).
 pub struct JumpOut(pub i32);
@@ -48,6 +50,50 @@ impl<T> IndexMut<i32> for PArr<T> {
     #[inline]
     fn index_mut(&mut self, i: i32) -> &mut T {
         &mut self.v[(i - self.lo) as usize]
+    }
+}
+
+#[derive(Clone, Copy, Default, Debug, PartialEq)]
+pub struct FourQuarters {
+    pub b0: i32,
+    pub b1: i32,
+    pub b2: i32,
+    pub b3: i32,
+}
+
+/// A web2c-style dynamically allocated array: indexed from 0, grows when
+/// written past its end, and reads as the fill value beyond it.
+#[derive(Clone)]
+pub struct DArr<T> {
+    fill: T,
+    pub v: Vec<T>,
+}
+
+impl<T: Clone> DArr<T> {
+    pub fn new(fill: T) -> Self {
+        DArr { fill, v: Vec::new() }
+    }
+
+    pub fn ensure_len(&mut self, n: i32) {
+        if self.v.len() < n as usize {
+            self.v.resize(n as usize, self.fill.clone());
+        }
+    }
+}
+
+impl<T: Clone> Index<i32> for DArr<T> {
+    type Output = T;
+    #[inline]
+    fn index(&self, i: i32) -> &T {
+        self.v.get(i as usize).unwrap_or(&self.fill)
+    }
+}
+
+impl<T: Clone> IndexMut<i32> for DArr<T> {
+    #[inline]
+    fn index_mut(&mut self, i: i32) -> &mut T {
+        self.ensure_len(i + 1);
+        &mut self.v[i as usize]
     }
 }
 
@@ -99,10 +145,10 @@ impl MemoryWord {
     #[inline] pub fn set_hh_lh(&mut self, v: i32) { self.set_lo32(v as u32) }
     #[inline] pub fn set_hh_b0(&mut self, v: i32) { let mut h = self.hh(); h.set_b0(v); self.0 = h.0 }
     #[inline] pub fn set_hh_b1(&mut self, v: i32) { let mut h = self.hh(); h.set_b1(v); self.0 = h.0 }
-    #[inline] pub fn qqqq(&self) -> RFourquarters {
-        RFourquarters { b0: self.qqqq_b0(), b1: self.qqqq_b1(), b2: self.qqqq_b2(), b3: self.qqqq_b3() }
+    #[inline] pub fn qqqq(&self) -> FourQuarters {
+        FourQuarters { b0: self.qqqq_b0(), b1: self.qqqq_b1(), b2: self.qqqq_b2(), b3: self.qqqq_b3() }
     }
-    #[inline] pub fn set_qqqq(&mut self, q: RFourquarters) {
+    #[inline] pub fn set_qqqq(&mut self, q: FourQuarters) {
         self.set_qqqq_b0(q.b0); self.set_qqqq_b1(q.b1); self.set_qqqq_b2(q.b2); self.set_qqqq_b3(q.b3);
     }
     #[inline] pub fn qqqq_b0(&self) -> i32 { (self.0 & 0xffff) as i32 }
@@ -154,6 +200,7 @@ pub struct Vfs {
     pub search_dirs: Vec<PathBuf>,
     pub area_dirs: HashMap<String, Vec<PathBuf>>,
     pub output_dir: Option<PathBuf>,
+    pub texlive: Option<Arc<TexLive>>,
 }
 
 impl Vfs {
@@ -176,7 +223,16 @@ impl Vfs {
                 }
             }
         }
-        None
+        let kind = match area {
+            "TeXinputs:" => SearchKind::Tex,
+            "TeXfonts:" => SearchKind::Tfm,
+            _ => return None,
+        };
+        let texlive = self.texlive.as_ref()?;
+        texlive.read(base, kind).or_else(|| {
+            let bare = base.strip_suffix(".tex")?;
+            texlive.read(bare, kind)
+        })
     }
 
     fn write(&mut self, name: &str, bytes: Vec<u8>) {
@@ -261,7 +317,9 @@ fn file_name(raw: &[u8]) -> String {
     String::from_utf8_lossy(&raw[..end]).into_owned()
 }
 
-impl Tex {
+macro_rules! impl_runtime {
+    ($engine:ty) => {
+impl $engine {
     pub fn rt_reset(&mut self, h: i32, name: &[u8], mode: &[u8]) {
         let name = file_name(name);
         let lazy = mode.windows(2).any(|w| w == b"/I");
@@ -424,16 +482,35 @@ impl Tex {
 
     pub fn rt_breakin(&mut self, _h: i32) {}
 
+    pub fn rt_getc(&mut self, h: i32) -> i32 {
+        let f = self.rt.file(h);
+        match f.data.get(f.pos as usize) {
+            Some(&b) => {
+                f.pos += 1;
+                Runtime::load_buffer(f);
+                b as i32
+            }
+            None => -1,
+        }
+    }
+
+    pub fn rt_seconds_and_micros(&mut self) -> (i32, i32) {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        (now.as_secs() as i32, now.subsec_micros() as i32)
+    }
+
     /// Runs TeX's main program to completion, honouring non-local jumps.
     pub fn run(&mut self) {
-        install_quiet_jump_hook();
+        $crate::runtime::install_quiet_jump_hook();
         let mut entry = 0;
         loop {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.main_body(entry)));
             match result {
                 Ok(()) => break,
                 Err(payload) => match payload.downcast_ref::<JumpOut>() {
-                    Some(jump) => entry = Tex::label_entry(jump.0),
+                    Some(jump) => entry = <$engine>::label_entry(jump.0),
                     None => std::panic::resume_unwind(payload),
                 },
             }
@@ -442,7 +519,13 @@ impl Tex {
     }
 }
 
-fn install_quiet_jump_hook() {
+    };
+}
+
+impl_runtime!(crate::tex::Tex);
+impl_runtime!(crate::pdftex::Tex);
+
+pub fn install_quiet_jump_hook() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
         let default = std::panic::take_hook();

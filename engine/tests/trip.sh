@@ -15,10 +15,10 @@ texrun="$root/engine/target/debug/texrun"
 
 cp "$knuth/trip.tex" "$work/"
 pltotf "$knuth/trip.pl" "$work/trip.tfm" >/dev/null
-"$texrun" "$work" '\n\input trip\n' >/dev/null
+"$texrun" tex "$work" "$work/tex.pool" '\n\input trip\n' >/dev/null
 echo "== pass 1 (tripin.log)"
 diff "$work/trip.log" "$knuth/tripin.log" || true
-"$texrun" "$work" ' &trip  trip \n' >/dev/null
+"$texrun" tex "$work" "$work/tex.pool" ' &trip  trip \n' >/dev/null
 echo "== pass 2 (trip.log)"
 diff "$work/trip.log" "$knuth/trip.log" || true
 echo "== dvi (trip.typ)"

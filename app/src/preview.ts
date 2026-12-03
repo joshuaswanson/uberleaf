@@ -1,6 +1,7 @@
 import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import "./textlayer.css";
+import { registerCommand } from "./commands";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
@@ -103,6 +104,9 @@ interface GestureEvent extends UIEvent {
 }
 
 export function initPreview() {
+  registerCommand({ id: "preview.zoom-in", title: "Zoom In on the Preview", shortcut: "⌘+", run: () => setZoom(zoom * 1.2) });
+  registerCommand({ id: "preview.zoom-out", title: "Zoom Out of the Preview", shortcut: "⌘−", run: () => setZoom(zoom / 1.2) });
+  registerCommand({ id: "preview.zoom-fit", title: "Fit the Preview to the Width", shortcut: "⌘0", run: () => setZoom(1) });
   desk.addEventListener(
     "wheel",
     (event) => {

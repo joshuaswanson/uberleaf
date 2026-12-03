@@ -2,8 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
 import { Decoration } from "@codemirror/view";
-import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
-import { tags } from "@lezer/highlight";
+import { StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { gotoLine, openSearchPanel } from "@codemirror/search";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import sample from "./sample.tex?raw";
 import { initProjects, type Project } from "./projects";
@@ -11,6 +11,12 @@ import { showFiles, type ProjectFile } from "./files";
 import { findBar } from "./findbar";
 import { findInSource, wordsAround } from "./sync";
 import { initPreview, resetPreview, showPdf } from "./preview";
+import { initTheme, latexHighlight } from "./theme";
+import { registerCommand } from "./commands";
+import { initPalettes } from "./palette";
+import { initProjectSearch } from "./projectsearch";
+import { initOutline } from "./outlinepane";
+import { workspaceChanged, type Workspace } from "./workspace";
 
 interface Header {
   pages: number;
@@ -130,17 +136,6 @@ function warnAboutNewerVersions(open: OpenProject, changed: string[]) {
   ]);
 }
 
-const latexHighlight = HighlightStyle.define([
-  { tag: tags.tagName, color: "#2a6f50" },
-  { tag: tags.keyword, color: "#8c4a6e" },
-  { tag: [tags.bracket, tags.paren, tags.squareBracket, tags.brace], color: "#8a93a3" },
-  { tag: tags.comment, color: "#9aa1ad", fontStyle: "italic" },
-  { tag: [tags.atom, tags.string], color: "#8a6a2c" },
-  { tag: tags.number, color: "#b45f06" },
-  { tag: tags.variableName, color: "#5b5f9e" },
-  { tag: tags.invalid, color: "#b42318" },
-]);
-
 const flash = StateEffect.define<{ from: number; to: number } | null>();
 
 const flashField = StateField.define({
@@ -168,6 +163,7 @@ const extensions = [
   EditorView.lineWrapping,
   EditorView.updateListener.of((update) => {
     if (update.docChanged) void edited(update.state.doc.toString());
+    if (update.docChanged || update.selectionSet) workspaceChanged();
   }),
 ];
 
@@ -268,6 +264,7 @@ function showFile(path: string) {
   editor.setState(project.states.get(path) ?? EditorState.create({ doc: project.texts.get(path) ?? "", extensions }));
   crumbFile.textContent = path;
   refreshTree();
+  workspaceChanged();
 }
 
 function refreshTree() {
@@ -282,6 +279,7 @@ function startDocument(name: string, file: string, source: string) {
   resetPreview();
   editor.setState(EditorState.create({ doc: source, extensions }));
   requestTypeset();
+  workspaceChanged();
 }
 
 async function openProject(chosen: Project): Promise<boolean> {
@@ -344,14 +342,62 @@ function jumpToSource(event: MouseEvent) {
     setStatus("Couldn't find that text in the source", "failed");
     return;
   }
-  if (project && spot.path !== project.current) showFile(spot.path);
+  reveal(spot.path, spot.from, spot.to);
+}
+
+/** Opens `path` if needed, selects `from`..`to`, centres it and flashes it. */
+function reveal(path: string, from: number, to = from) {
+  if (project && path !== project.current) showFile(path);
+  const length = editor.state.doc.length;
+  const range = { from: Math.min(from, length), to: Math.min(to, length) };
   editor.dispatch({
-    selection: { anchor: spot.from, head: spot.to },
-    effects: [EditorView.scrollIntoView(spot.from, { y: "center" }), flash.of(spot)],
+    selection: { anchor: range.from, head: range.to },
+    effects: [EditorView.scrollIntoView(range.from, { y: "center" }), ...(range.to > range.from ? [flash.of(range)] : [])],
   });
   editor.focus();
-  window.setTimeout(() => editor.dispatch({ effects: flash.of(null) }), 1200);
+  if (range.to > range.from) window.setTimeout(() => editor.dispatch({ effects: flash.of(null) }), 1200);
 }
+
+/** Changes only the part of `before` that differs from `after`, so the cursor and undo stay sensible. */
+function minimalChange(before: string, after: string) {
+  let start = 0;
+  while (start < before.length && start < after.length && before[start] === after[start]) start++;
+  let end = 0;
+  while (end < before.length - start && end < after.length - start && before[before.length - 1 - end] === after[after.length - 1 - end]) end++;
+  return { from: start, to: before.length - end, insert: after.slice(start, after.length - end) };
+}
+
+/** Rewrites a whole file through the same path as typing, so it is saved and typeset. */
+function replaceFile(path: string, text: string) {
+  if (!project || path === project.current) {
+    editor.dispatch({ changes: minimalChange(editor.state.doc.toString(), text) });
+    return;
+  }
+  project.texts.set(path, text);
+  project.states.delete(path);
+  saveEdit(project, path, text);
+  if (path === project.root) requestTypeset();
+  else void invoke("update_file", { path, text }).then(requestTypeset);
+  workspaceChanged();
+}
+
+const workspace: Workspace = {
+  files: () => (project ? project.texts : new Map([["main.tex", editor.state.doc.toString()]])),
+  root: () => project?.root ?? "main.tex",
+  current: () => project?.current ?? "main.tex",
+  cursor: () => editor.state.selection.main.head,
+  isProject: () => project !== null,
+  reveal,
+  replaceFile,
+};
+
+registerCommand({ id: "editor.find", title: "Find in This File", shortcut: "⌘F", run: () => (editor.focus(), openSearchPanel(editor)) });
+registerCommand({ id: "editor.goto-line", title: "Go to Line", shortcut: "⌥⌘G", run: () => (editor.focus(), gotoLine(editor)) });
+registerCommand({ id: "editor.focus", title: "Focus the Editor", run: () => editor.focus() });
+initTheme();
+initPalettes(workspace);
+initProjectSearch(workspace);
+initOutline(workspace);
 
 desk.addEventListener("dblclick", jumpToSource);
 

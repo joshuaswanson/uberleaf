@@ -4,6 +4,14 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Uberleaf</title>
+    <script>
+      (() => {
+        const stored = localStorage.getItem("uberleaf:theme");
+        const dark = stored === "dark" || (stored !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        if (localStorage.getItem("uberleaf:pdf-dark") === "on") document.documentElement.classList.add("pdf-dark");
+      })();
+    </script>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body class="with-sidebar">
@@ -31,7 +39,15 @@
       <header class="files-head" data-tauri-drag-region>
         <h2 class="files-title" id="files-title" data-tauri-drag-region></h2>
       </header>
-      <nav class="files-scroll" id="files-tree"></nav>
+      <section class="side-pane" id="files-pane">
+        <button class="pane-head" aria-expanded="true" aria-controls="files-tree">Files</button>
+        <nav class="files-scroll" id="files-tree"></nav>
+      </section>
+      <div class="pane-splitter" id="pane-splitter" role="separator" aria-orientation="horizontal" aria-label="Resize files and outline"></div>
+      <section class="side-pane" id="outline-pane">
+        <button class="pane-head" aria-expanded="true" aria-controls="outline-list">Outline</button>
+        <nav class="outline-scroll" id="outline-list" aria-label="Outline"></nav>
+      </section>
     </aside>
 
     <div class="main">

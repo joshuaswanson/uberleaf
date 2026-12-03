@@ -1,14 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
+import { EditorState } from "@codemirror/state";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
-import * as pdfjs from "pdfjs-dist";
-import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import sample from "./sample.tex?raw";
-import { initProjects, type Project } from "./projects";
-
-pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
+import { initProjects, showFiles, type Project, type ProjectFile } from "./projects";
+import { initPreview, resetPreview, showPdf } from "./preview";
 
 interface Header {
   pages: number;
@@ -17,47 +15,70 @@ interface Header {
   errors: string[];
 }
 
+interface OpenProject {
+  id: string;
+  name: string;
+  root: string;
+  files: ProjectFile[];
+  texts: Map<string, string>;
+  states: Map<string, EditorState>;
+  current: string;
+}
+
 const status = document.getElementById("status")!;
 const statusText = document.getElementById("status-text")!;
-const pagesEl = document.getElementById("pages")!;
 const problemsEl = document.getElementById("problems")!;
 const desk = document.getElementById("desk")!;
 const crumbProject = document.getElementById("crumb-project")!;
 const crumbFile = document.getElementById("crumb-file")!;
 const scratchKey = "uberleaf:draft";
-let draftKey = scratchKey;
+let project: OpenProject | null = null;
 
 const latexHighlight = HighlightStyle.define([
-  { tag: tags.tagName, color: "#2443c4" },
-  { tag: tags.keyword, color: "#a0377a" },
+  { tag: tags.tagName, color: "#2a6f50" },
+  { tag: tags.keyword, color: "#8c4a6e" },
   { tag: [tags.bracket, tags.paren, tags.squareBracket, tags.brace], color: "#8a93a3" },
   { tag: tags.comment, color: "#9aa1ad", fontStyle: "italic" },
-  { tag: [tags.atom, tags.string], color: "#0f7a6b" },
+  { tag: [tags.atom, tags.string], color: "#8a6a2c" },
   { tag: tags.number, color: "#b45f06" },
-  { tag: tags.variableName, color: "#6b3fc4" },
+  { tag: tags.variableName, color: "#5b5f9e" },
   { tag: tags.invalid, color: "#b42318" },
 ]);
 
+const extensions = [
+  basicSetup,
+  StreamLanguage.define(stex),
+  syntaxHighlighting(latexHighlight),
+  EditorView.lineWrapping,
+  EditorView.updateListener.of((update) => {
+    if (update.docChanged) void edited(update.state.doc.toString());
+  }),
+];
+
 const editor = new EditorView({
-  doc: localStorage.getItem(draftKey) ?? sample,
-  extensions: [
-    basicSetup,
-    StreamLanguage.define(stex),
-    syntaxHighlighting(latexHighlight),
-    EditorView.lineWrapping,
-    EditorView.updateListener.of((update) => {
-      if (update.docChanged) {
-        localStorage.setItem(draftKey, update.state.doc.toString());
-        requestTypeset();
-      }
-    }),
-  ],
+  doc: localStorage.getItem(scratchKey) ?? sample,
+  extensions,
   parent: document.getElementById("editor")!,
 });
 
+async function edited(text: string) {
+  if (!project) {
+    localStorage.setItem(scratchKey, text);
+  } else {
+    project.texts.set(project.current, text);
+    if (project.current !== project.root) {
+      await invoke("update_file", { path: project.current, text });
+    }
+  }
+  requestTypeset();
+}
+
+function rootSource(): string {
+  return project ? project.texts.get(project.root)! : editor.state.doc.toString();
+}
+
 let inFlight = false;
 let pending = false;
-let shownPages = 0;
 
 function setStatus(text: string, kind: "" | "busy" | "failed" = "") {
   statusText.textContent = text;
@@ -95,45 +116,14 @@ function showProblems(errors: string[]) {
   problemsEl.hidden = errors.length === 0;
 }
 
-async function renderPage(doc: pdfjs.PDFDocumentProxy, number: number): Promise<HTMLCanvasElement> {
-  const page = await doc.getPage(number);
-  const width = Math.min(desk.clientWidth - 48, 900);
-  const base = page.getViewport({ scale: 1 });
-  const scale = width / base.width;
-  const ratio = window.devicePixelRatio || 1;
-  const viewport = page.getViewport({ scale: scale * ratio });
-  const canvas = document.createElement("canvas");
-  canvas.className = "page";
-  canvas.width = Math.floor(viewport.width);
-  canvas.height = Math.floor(viewport.height);
-  canvas.style.width = `${Math.floor(viewport.width / ratio)}px`;
-  canvas.style.height = `${Math.floor(viewport.height / ratio)}px`;
-  canvas.setAttribute("aria-label", `Page ${number}`);
-  await page.render({ canvasContext: canvas.getContext("2d")!, viewport }).promise;
-  return canvas;
-}
-
-/** Pages up to the one typesetting resumed after are unchanged, so only later ones are redrawn. */
-async function showPdf(pdf: Uint8Array, header: Header) {
-  const doc = await pdfjs.getDocument({ data: pdf }).promise;
-  const firstChanged = shownPages === 0 ? 1 : header.resumedAfter + 1;
-  const fresh = await Promise.all(
-    Array.from({ length: Math.max(doc.numPages - firstChanged + 1, 0) }, (_, i) => renderPage(doc, firstChanged + i)),
-  );
-  const existing = Array.from(pagesEl.children).slice(0, firstChanged - 1);
-  pagesEl.replaceChildren(...existing, ...fresh);
-  shownPages = doc.numPages;
-  await doc.destroy();
-}
-
 async function typeset() {
   inFlight = true;
   pending = false;
   try {
-    const bytes = await invoke<ArrayBuffer>("typeset", { source: editor.state.doc.toString() });
+    const bytes = await invoke<ArrayBuffer>("typeset", { source: rootSource() });
     const { header, pdf } = decode(bytes);
     showProblems(header.errors);
-    await showPdf(pdf, header);
+    await showPdf(pdf, header.resumedAfter);
     const pages = header.pages === 1 ? "1 page" : `${header.pages} pages`;
     setStatus(`${pages} in ${header.millis.toFixed(0)} ms`, header.errors.length ? "failed" : "");
   } catch (error) {
@@ -154,35 +144,49 @@ function requestTypeset() {
   }
 }
 
-function showDocument(project: string, file: string, source: string) {
-  crumbProject.textContent = project;
-  crumbFile.textContent = file;
-  shownPages = 0;
-  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } });
-  editor.scrollDOM.scrollTop = 0;
-  desk.scrollTop = 0;
+function showFile(path: string) {
+  if (!project) return;
+  project.states.set(project.current, editor.state);
+  project.current = path;
+  editor.setState(project.states.get(path) ?? EditorState.create({ doc: project.texts.get(path) ?? "", extensions }));
+  crumbFile.textContent = path;
+  showFiles(project.files, path, showFile);
 }
 
-async function openProject(project: Project): Promise<boolean> {
-  setStatus(`Downloading ${project.name}`, "busy");
+function startDocument(name: string, file: string, source: string) {
+  crumbProject.textContent = name;
+  crumbFile.textContent = file;
+  resetPreview();
+  editor.setState(EditorState.create({ doc: source, extensions }));
+  requestTypeset();
+}
+
+async function openProject(chosen: Project): Promise<boolean> {
+  setStatus(`Downloading ${chosen.name}`, "busy");
   try {
-    const opened = await invoke<{ root: string; source: string }>("open_project", { id: project.id });
-    draftKey = `uberleaf:draft:${project.id}`;
-    showDocument(project.name, opened.root, opened.source);
+    const opened = await invoke<{ root: string; files: { path: string; text: string | null }[] }>("open_project", {
+      id: chosen.id,
+    });
+    const texts = new Map(opened.files.filter((f) => f.text !== null).map((f) => [f.path, f.text!]));
+    const files = opened.files.map((f) => ({ path: f.path, editable: f.text !== null }));
+    project = { id: chosen.id, name: chosen.name, root: opened.root, files, texts, states: new Map(), current: opened.root };
+    startDocument(chosen.name, opened.root, texts.get(opened.root)!);
+    showFiles(files, opened.root, showFile);
     return true;
   } catch (error) {
-    setStatus(`Couldn't open ${project.name}: ${error}`, "failed");
+    setStatus(`Couldn't open ${chosen.name}: ${error}`, "failed");
     return false;
   }
 }
 
 async function openScratch() {
   await invoke("close_project");
-  draftKey = scratchKey;
-  showDocument("Scratch", "main.tex", localStorage.getItem(scratchKey) ?? sample);
+  project = null;
+  startDocument("Scratch", "main.tex", localStorage.getItem(scratchKey) ?? sample);
 }
 
+initPreview();
 initProjects({ openProject, openScratch: () => void openScratch() });
 
 setStatus("Preparing LaTeX, about half a minute on first launch", "busy");
-void typeset();
+requestTypeset();

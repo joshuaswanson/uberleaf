@@ -85,6 +85,15 @@ impl Session {
         }
     }
 
+    /// Swaps in a new version of a project file. Snapshots only track the root document,
+    /// so the next `typeset` is a full run.
+    pub fn update_file(&mut self, path: &str, bytes: Arc<Vec<u8>>) {
+        self.tex = None;
+        self.snapshots.lock().unwrap().clear();
+        self.source.clear();
+        self.project.insert(path.to_string(), bytes);
+    }
+
     /// Starts over with another project's files; the next `typeset` is a full run.
     pub fn load(&mut self, project: HashMap<String, Arc<Vec<u8>>>) {
         self.tex = None;

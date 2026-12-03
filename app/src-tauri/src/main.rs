@@ -14,6 +14,7 @@ use uberleaf_tex::texlive::TexLive;
 enum Job {
     Typeset { source: String, reply: mpsc::Sender<Result<Vec<u8>, String>> },
     Load(overleaf::Files),
+    Update(String, Vec<u8>),
 }
 
 struct Engine(mpsc::Sender<Job>);
@@ -68,6 +69,13 @@ fn start_engine(cache: PathBuf) -> mpsc::Sender<Job> {
                             }
                             project = files;
                         }
+                        Job::Update(path, bytes) => {
+                            let bytes = Arc::new(bytes);
+                            if let Some(session) = session.as_mut() {
+                                session.update_file(&path, bytes.clone());
+                            }
+                            project.insert(path, bytes);
+                        }
                         typeset => {
                             if let Some(Job::Typeset { reply, .. }) = job.replace(typeset) {
                                 let _ = reply.send(Err("superseded".into()));
@@ -109,18 +117,43 @@ async fn typeset(source: String, engine: tauri::State<'_, Engine>) -> Result<tau
 }
 
 #[derive(serde::Serialize)]
+struct ProjectFile {
+    path: String,
+    text: Option<String>,
+}
+
+#[derive(serde::Serialize)]
 struct OpenedProject {
     root: String,
-    source: String,
+    files: Vec<ProjectFile>,
+}
+
+fn is_text(path: &str) -> bool {
+    const TEXT: &[&str] = &["tex", "bib", "sty", "cls", "bst", "bbx", "cbx", "def", "cfg", "clo", "txt", "md", "ltx", "dtx", "ins", "tikz", "csv", "dat"];
+    path.rsplit_once('.').is_some_and(|(_, ext)| TEXT.contains(&ext.to_ascii_lowercase().as_str()))
 }
 
 /// Downloads a project, hands its files to the typesetter, and returns the root document.
 #[tauri::command]
 async fn open_project(id: String, engine: tauri::State<'_, Engine>) -> Result<OpenedProject, String> {
     let download = overleaf::download_project(&id).await?;
-    let source = String::from_utf8_lossy(&download.files[&download.root]).into_owned();
+    let mut files: Vec<ProjectFile> = download
+        .files
+        .iter()
+        .map(|(path, bytes)| ProjectFile {
+            path: path.clone(),
+            text: is_text(path).then(|| String::from_utf8_lossy(bytes).into_owned()),
+        })
+        .collect();
+    files.sort_by(|a, b| a.path.cmp(&b.path));
     engine.0.send(Job::Load(download.files)).map_err(|e| e.to_string())?;
-    Ok(OpenedProject { root: download.root, source })
+    Ok(OpenedProject { root: download.root, files })
+}
+
+/// Replaces a file the root document reads, such as an `\input` chapter or a `.bib`.
+#[tauri::command]
+fn update_file(path: String, text: String, engine: tauri::State<'_, Engine>) -> Result<(), String> {
+    engine.0.send(Job::Update(path, text.into_bytes())).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -139,6 +172,7 @@ fn main() {
             typeset,
             open_project,
             close_project,
+            update_file,
             overleaf::overleaf_login,
             overleaf::overleaf_logout,
             overleaf::overleaf_projects

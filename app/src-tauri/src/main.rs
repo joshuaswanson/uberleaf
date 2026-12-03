@@ -123,6 +123,11 @@ async fn open_project(id: String, engine: tauri::State<'_, Engine>) -> Result<Op
     Ok(OpenedProject { root: download.root, source })
 }
 
+#[tauri::command]
+fn close_project(engine: tauri::State<'_, Engine>) -> Result<(), String> {
+    engine.0.send(Job::Load(overleaf::Files::new())).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
@@ -133,6 +138,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             typeset,
             open_project,
+            close_project,
             overleaf::overleaf_login,
             overleaf::overleaf_logout,
             overleaf::overleaf_projects

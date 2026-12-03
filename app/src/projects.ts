@@ -11,12 +11,19 @@ export interface Project {
   trashed: boolean;
 }
 
-const panel = document.getElementById("projects")!;
-const body = document.getElementById("projects-body")!;
-const toggle = document.getElementById("projects-toggle")!;
-const logout = document.getElementById("logout")!;
+interface Handlers {
+  openProject: (project: Project) => Promise<boolean>;
+  openScratch: () => void;
+}
 
-let onOpen: (project: Project) => void = () => {};
+const body = document.getElementById("projects-body")!;
+const account = document.getElementById("account")!;
+const logout = document.getElementById("logout")!;
+const scratch = document.getElementById("scratch")!;
+const toggle = document.getElementById("sidebar-toggle")!;
+
+let handlers: Handlers;
+let projects: Project[] = [];
 let currentId: string | null = null;
 
 const relative = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
@@ -37,8 +44,9 @@ function age(iso: string): string {
   return "just now";
 }
 
-function message(text: string, action?: { label: string; run: () => void }) {
+function note(text: string, action?: { label: string; run: () => void }) {
   const paragraph = document.createElement("p");
+  paragraph.className = "sidebar-note";
   paragraph.textContent = text;
   body.replaceChildren(paragraph);
   if (action) {
@@ -51,70 +59,95 @@ function message(text: string, action?: { label: string; run: () => void }) {
 }
 
 function showLoggedOut() {
-  logout.hidden = true;
-  message("Log in with your Overleaf account to see your projects here. Overleaf's own login page opens in a separate window.", {
+  account.hidden = true;
+  projects = [];
+  note("Log in to open your Overleaf projects here.", {
     label: "Log in to Overleaf",
     run: () => void invoke("overleaf_login"),
   });
 }
 
-function showList(projects: Project[]) {
-  logout.hidden = false;
+function markCurrent() {
+  scratch.setAttribute("aria-current", String(currentId === null));
+  for (const item of body.querySelectorAll<HTMLElement>(".nav-item")) {
+    item.setAttribute("aria-current", String(item.dataset.id === currentId));
+  }
+}
+
+function render() {
+  account.hidden = false;
   const visible = projects
     .filter((p) => !p.trashed && !p.archived)
     .sort((a, b) => Date.parse(b.lastUpdated) - Date.parse(a.lastUpdated));
   if (visible.length === 0) {
-    message("This account has no projects yet.");
+    note("This account has no projects yet.");
     return;
   }
   const list = document.createElement("ul");
-  list.className = "project-list";
+  list.className = "nav-list";
   for (const project of visible) {
     const item = document.createElement("li");
     const button = document.createElement("button");
-    button.setAttribute("aria-current", String(project.id === currentId));
+    button.className = "nav-item";
+    button.dataset.id = project.id;
     const name = document.createElement("span");
-    name.className = "project-name";
+    name.className = "nav-name";
     name.textContent = project.name;
     const meta = document.createElement("span");
-    meta.className = "project-meta";
-    const edited = `edited ${age(project.lastUpdated)}`;
-    meta.textContent = project.owner ? `${project.owner}, ${edited}` : edited[0].toUpperCase() + edited.slice(1);
+    meta.className = "nav-meta";
+    const edited = age(project.lastUpdated);
+    meta.textContent = project.owner ? `${project.owner}, ${edited}` : `Edited ${edited}`;
     button.append(name, meta);
-    button.addEventListener("click", () => {
-      currentId = project.id;
-      onOpen(project);
+    button.addEventListener("click", async () => {
+      button.classList.add("loading");
+      if (await handlers.openProject(project)) {
+        currentId = project.id;
+        markCurrent();
+      }
+      button.classList.remove("loading");
     });
     item.append(button);
     list.append(item);
   }
   body.replaceChildren(list);
+  markCurrent();
 }
 
 async function refresh() {
-  message("Loading your projects…");
+  if (projects.length === 0) note("Loading projects…");
   try {
-    showList(await invoke<Project[]>("overleaf_projects"));
+    projects = await invoke<Project[]>("overleaf_projects");
+    render();
   } catch (error) {
     if (String(error) === "logged-out") {
       showLoggedOut();
     } else {
-      message(`Couldn't load your projects: ${error}`, { label: "Try again", run: () => void refresh() });
+      note(`Couldn't reach Overleaf: ${error}`, { label: "Try again", run: () => void refresh() });
     }
   }
 }
 
-function setOpen(open: boolean) {
-  panel.hidden = !open;
-  toggle.setAttribute("aria-expanded", String(open));
-  if (open) void refresh();
+function setSidebar(open: boolean) {
+  document.body.classList.toggle("with-sidebar", open);
+  toggle.setAttribute("aria-pressed", String(open));
+  toggle.setAttribute("aria-label", open ? "Hide projects" : "Show projects");
+  localStorage.setItem("uberleaf:sidebar", open ? "open" : "closed");
 }
 
-export function initProjects(open: (project: Project) => void) {
-  onOpen = open;
-  toggle.addEventListener("click", () => setOpen(panel.hidden));
+export function initProjects(given: Handlers) {
+  handlers = given;
+  setSidebar(localStorage.getItem("uberleaf:sidebar") !== "closed");
+  toggle.addEventListener("click", () => setSidebar(!document.body.classList.contains("with-sidebar")));
   document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && !panel.hidden) setOpen(false);
+    if (event.metaKey && event.key === "\\") {
+      event.preventDefault();
+      setSidebar(!document.body.classList.contains("with-sidebar"));
+    }
+  });
+  scratch.addEventListener("click", () => {
+    currentId = null;
+    markCurrent();
+    handlers.openScratch();
   });
   logout.addEventListener("click", async () => {
     await invoke("overleaf_logout");
@@ -122,13 +155,13 @@ export function initProjects(open: (project: Project) => void) {
   });
   void listen<string | null>("overleaf-login", (event) => {
     if (event.payload) {
-      message(`Login didn't finish: ${event.payload}`, { label: "Try again", run: () => void invoke("overleaf_login") });
+      note(`Login didn't finish: ${event.payload}`, { label: "Try again", run: () => void invoke("overleaf_login") });
     } else {
-      setOpen(true);
+      void refresh();
     }
   });
-}
-
-export function closeProjects() {
-  setOpen(false);
+  window.addEventListener("focus", () => {
+    if (projects.length > 0) void refresh();
+  });
+  void refresh();
 }

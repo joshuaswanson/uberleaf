@@ -1,11 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
-import { StreamLanguage } from "@codemirror/language";
+import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
+import { tags } from "@lezer/highlight";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
 import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import sample from "./sample.tex?raw";
-import { closeProjects, initProjects, type Project } from "./projects";
+import { initProjects, type Project } from "./projects";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
@@ -17,17 +18,32 @@ interface Header {
 }
 
 const status = document.getElementById("status")!;
+const statusText = document.getElementById("status-text")!;
 const pagesEl = document.getElementById("pages")!;
 const problemsEl = document.getElementById("problems")!;
 const desk = document.getElementById("desk")!;
-const fileEl = document.getElementById("file")!;
-let draftKey = "uberleaf:draft";
+const crumbProject = document.getElementById("crumb-project")!;
+const crumbFile = document.getElementById("crumb-file")!;
+const scratchKey = "uberleaf:draft";
+let draftKey = scratchKey;
+
+const latexHighlight = HighlightStyle.define([
+  { tag: tags.tagName, color: "#2443c4" },
+  { tag: tags.keyword, color: "#a0377a" },
+  { tag: [tags.bracket, tags.paren, tags.squareBracket, tags.brace], color: "#8a93a3" },
+  { tag: tags.comment, color: "#9aa1ad", fontStyle: "italic" },
+  { tag: [tags.atom, tags.string], color: "#0f7a6b" },
+  { tag: tags.number, color: "#b45f06" },
+  { tag: tags.variableName, color: "#6b3fc4" },
+  { tag: tags.invalid, color: "#b42318" },
+]);
 
 const editor = new EditorView({
   doc: localStorage.getItem(draftKey) ?? sample,
   extensions: [
     basicSetup,
     StreamLanguage.define(stex),
+    syntaxHighlighting(latexHighlight),
     EditorView.lineWrapping,
     EditorView.updateListener.of((update) => {
       if (update.docChanged) {
@@ -44,7 +60,7 @@ let pending = false;
 let shownPages = 0;
 
 function setStatus(text: string, kind: "" | "busy" | "failed" = "") {
-  status.textContent = text;
+  statusText.textContent = text;
   status.className = `status ${kind}`;
 }
 
@@ -138,22 +154,35 @@ function requestTypeset() {
   }
 }
 
-async function openProject(project: Project) {
+function showDocument(project: string, file: string, source: string) {
+  crumbProject.textContent = project;
+  crumbFile.textContent = file;
+  shownPages = 0;
+  editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } });
+  editor.scrollDOM.scrollTop = 0;
+  desk.scrollTop = 0;
+}
+
+async function openProject(project: Project): Promise<boolean> {
   setStatus(`Downloading ${project.name}`, "busy");
   try {
     const opened = await invoke<{ root: string; source: string }>("open_project", { id: project.id });
     draftKey = `uberleaf:draft:${project.id}`;
-    fileEl.textContent = `${project.name} / ${opened.root}`;
-    fileEl.title = "Edits stay on this Mac until syncing with Overleaf is built";
-    shownPages = 0;
-    closeProjects();
-    editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: opened.source } });
+    showDocument(project.name, opened.root, opened.source);
+    return true;
   } catch (error) {
     setStatus(`Couldn't open ${project.name}: ${error}`, "failed");
+    return false;
   }
 }
 
-initProjects((project) => void openProject(project));
+async function openScratch() {
+  await invoke("close_project");
+  draftKey = scratchKey;
+  showDocument("Scratch", "main.tex", localStorage.getItem(scratchKey) ?? sample);
+}
 
-setStatus("Preparing LaTeX (the first launch builds the format, about half a minute)", "busy");
+initProjects({ openProject, openScratch: () => void openScratch() });
+
+setStatus("Preparing LaTeX, about half a minute on first launch", "busy");
 void typeset();

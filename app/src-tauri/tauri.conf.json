@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "uberleaf",
+  "productName": "Uberleaf",
   "version": "0.1.0",
   "identifier": "app.uberleaf",
   "build": {
@@ -11,13 +11,33 @@
   },
   "app": {
     "windows": [
-      { "title": "uberleaf", "width": 1400, "height": 900, "minWidth": 800, "minHeight": 500 }
+      {
+        "title": "Uberleaf",
+        "width": 1440,
+        "height": 900,
+        "minWidth": 860,
+        "minHeight": 520,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "trafficLightPosition": {
+          "x": 18,
+          "y": 30
+        }
+      }
     ],
-    "security": { "csp": null }
+    "security": {
+      "csp": null
+    }
   },
   "bundle": {
     "active": true,
     "targets": "all",
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.png"]
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.png"
+    ]
   }
 }

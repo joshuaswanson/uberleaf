@@ -489,3 +489,7 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: 84px; }
 .notice-button:hover { background: #fffaf0; }
 .notice-button.primary-ish { background: #6b4d0f; border-color: #6b4d0f; color: #fff; }
 .notice-button.primary-ish:hover { background: #5a400c; }
+
+.editor .cm-jump-flash { background: rgba(232, 176, 60, 0.45); border-radius: 3px; box-shadow: 0 0 0 2px rgba(232, 176, 60, 0.45); animation: jump-flash 1.2s ease-out forwards; }
+@keyframes jump-flash { 0%, 40% { background: rgba(232, 176, 60, 0.55); } 100% { background: rgba(232, 176, 60, 0); box-shadow: 0 0 0 2px rgba(232, 176, 60, 0); } }
+@media (prefers-reduced-motion: reduce) { .editor .cm-jump-flash { animation: none; } }

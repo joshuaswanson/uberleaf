@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
-import { EditorState } from "@codemirror/state";
+import { EditorState, StateEffect, StateField } from "@codemirror/state";
+import { Decoration } from "@codemirror/view";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
@@ -8,6 +9,7 @@ import sample from "./sample.tex?raw";
 import { initProjects, type Project } from "./projects";
 import { showFiles, type ProjectFile } from "./files";
 import { findBar } from "./findbar";
+import { findInSource, wordsAround } from "./sync";
 import { initPreview, resetPreview, showPdf } from "./preview";
 
 interface Header {
@@ -139,7 +141,26 @@ const latexHighlight = HighlightStyle.define([
   { tag: tags.invalid, color: "#b42318" },
 ]);
 
+const flash = StateEffect.define<{ from: number; to: number } | null>();
+
+const flashField = StateField.define({
+  create: () => Decoration.none,
+  update(marks, transaction) {
+    marks = marks.map(transaction.changes);
+    for (const effect of transaction.effects) {
+      if (effect.is(flash)) {
+        marks = effect.value
+          ? Decoration.set([Decoration.mark({ class: "cm-jump-flash" }).range(effect.value.from, effect.value.to)])
+          : Decoration.none;
+      }
+    }
+    return marks;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
 const extensions = [
+  flashField,
   basicSetup,
   findBar,
   StreamLanguage.define(stex),
@@ -312,6 +333,27 @@ async function openScratch() {
   showFiles(null);
   startDocument("Scratch", "main.tex", localStorage.getItem(scratchKey) ?? sample);
 }
+
+/** Double-clicking a word in the PDF moves the editor to where that word is written. */
+function jumpToSource(event: MouseEvent) {
+  const around = wordsAround(event.clientX, event.clientY);
+  if (!around) return;
+  const files = project ? project.texts : new Map([["main.tex", editor.state.doc.toString()]]);
+  const spot = findInSource(files, around.context, around.clicked, project?.current ?? "main.tex");
+  if (!spot) {
+    setStatus("Couldn't find that text in the source", "failed");
+    return;
+  }
+  if (project && spot.path !== project.current) showFile(spot.path);
+  editor.dispatch({
+    selection: { anchor: spot.from, head: spot.to },
+    effects: [EditorView.scrollIntoView(spot.from, { y: "center" }), flash.of(spot)],
+  });
+  editor.focus();
+  window.setTimeout(() => editor.dispatch({ effects: flash.of(null) }), 1200);
+}
+
+desk.addEventListener("dblclick", jumpToSource);
 
 initPreview();
 initProjects({ openProject, openScratch: () => void openScratch() });

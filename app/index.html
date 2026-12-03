@@ -63,6 +63,7 @@
           <svg class="crumb-sep" viewBox="0 0 8 12" width="7" height="11" aria-hidden="true"><path d="M2 1.5 6 6l-4 4.5" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>
           <span class="crumb-file" id="crumb-file" data-tauri-drag-region>main.tex</span>
         </div>
+        <button class="word-count" id="word-count" aria-haspopup="dialog" aria-expanded="false" aria-controls="word-popover"></button>
         <div class="status" id="status" role="status" aria-live="polite">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="status-text">Starting</span>
@@ -78,6 +79,7 @@
         </section>
       </main>
     </div>
+    <div class="word-popover" id="word-popover" role="dialog" aria-label="Word count" hidden></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

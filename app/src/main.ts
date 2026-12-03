@@ -18,12 +18,19 @@ import { initPalettes } from "./palette";
 import { initProjectSearch } from "./projectsearch";
 import { initOutline } from "./outlinepane";
 import { workspaceChanged, type Workspace } from "./workspace";
+import { latexAutocomplete } from "./complete";
+import { latexHover } from "./hover";
+import { problemGutter, renderProblems, showDiagnostics, type Problem } from "./lint";
+import { spellCheck } from "./spell";
+import { initWordCount, updateWordCount } from "./wordcount";
+import { setWorkspace } from "./projectindex";
 
 interface Header {
   pages: number;
   resumedAfter: number;
   millis: number;
   errors: string[];
+  problems?: Problem[];
 }
 
 interface OpenProject {
@@ -170,12 +177,19 @@ const extensions = [
   }),
   basicSetup,
   findBar,
+  latexAutocomplete,
+  latexHover,
+  problemGutter,
+  spellCheck,
   StreamLanguage.define(stex),
   syntaxHighlighting(latexHighlight),
   EditorView.lineWrapping,
   EditorView.updateListener.of((update) => {
     if ((update.selectionSet || update.docChanged) && update.view.hasFocus) followCursor();
-    if (update.docChanged) void edited(update.state.doc.toString());
+    if (update.docChanged) {
+      void edited(update.state.doc.toString());
+      updateWordCount(update.state);
+    }
     if (update.docChanged || update.selectionSet) workspaceChanged();
   }),
 ];
@@ -223,23 +237,32 @@ function jumpToLine(line: number) {
   editor.focus();
 }
 
-function showProblems(errors: string[]) {
-  problemsEl.replaceChildren(
-    ...errors.map((message) => {
-      const item = document.createElement("li");
-      const match = /^line (\d+): (.*)$/.exec(message);
-      if (match) {
-        const button = document.createElement("button");
-        button.textContent = `Line ${match[1]}: ${match[2]}`;
-        button.addEventListener("click", () => jumpToLine(Number(match[1])));
-        item.append(button);
-      } else {
-        item.textContent = message;
-      }
-      return item;
-    }),
-  );
-  problemsEl.hidden = errors.length === 0;
+let problems: Problem[] = [];
+
+function currentPath(): string {
+  return project ? project.current : "main.tex";
+}
+
+function rootPath(): string {
+  return project ? project.root : "main.tex";
+}
+
+function knownFile(path: string): boolean {
+  return project ? project.texts.has(path) : path === "main.tex";
+}
+
+function openAt(path: string, line: number) {
+  if (project && path !== project.current) showFile(path);
+  jumpToLine(line);
+}
+
+function showProblems(header: Header) {
+  problems = header.problems ?? header.errors.map((message) => {
+    const match = /^line (\d+): (.*)$/.exec(message);
+    return { severity: "error", file: "main.tex", line: match ? Number(match[1]) : null, message: match ? match[2] : message };
+  });
+  renderProblems(problemsEl, problems, rootPath(), knownFile, openAt);
+  showDiagnostics(editor, problems, currentPath(), rootPath(), knownFile);
 }
 
 async function typeset() {
@@ -248,7 +271,7 @@ async function typeset() {
   try {
     const bytes = await invoke<ArrayBuffer>("typeset", { source: rootSource() });
     const { header, pdf } = decode(bytes);
-    showProblems(header.errors);
+    showProblems(header);
     await showPdf(pdf, header.resumedAfter);
     if (editor.hasFocus) followCursor();
     const pages = header.pages === 1 ? "1 page" : `${header.pages} pages`;
@@ -279,6 +302,8 @@ function showFile(path: string) {
   crumbFile.textContent = path;
   refreshTree();
   workspaceChanged();
+  showDiagnostics(editor, problems, currentPath(), rootPath(), knownFile);
+  updateWordCount();
 }
 
 function refreshTree() {
@@ -292,6 +317,8 @@ function startDocument(name: string, file: string, source: string) {
   crumbFile.textContent = file;
   resetPreview();
   editor.setState(EditorState.create({ doc: source, extensions }));
+  problems = [];
+  updateWordCount();
   requestTypeset();
   workspaceChanged();
 }
@@ -457,6 +484,14 @@ function followCursor() {
 }
 
 desk.addEventListener("dblclick", (event) => void jumpToSource(event));
+
+setWorkspace(() =>
+  project
+    ? { files: project.texts, paths: project.files.map((f) => f.path), root: project.root, current: project.current }
+    : { files: new Map([["main.tex", editor.state.doc.toString()]]), paths: ["main.tex"], root: "main.tex", current: "main.tex" },
+);
+initWordCount();
+updateWordCount();
 
 initPreview();
 initProjects({ openProject, openScratch: () => void openScratch() });

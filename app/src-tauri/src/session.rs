@@ -26,6 +26,7 @@ pub struct Output {
     pub millis: f64,
     pub errors: Vec<String>,
     pub sync: uberleaf_tex::synctex::SyncIndex,
+    pub problems: Vec<crate::log::Problem>,
 }
 
 pub struct Session {
@@ -162,12 +163,13 @@ impl Session {
             self.carried.insert(name.clone(), bytes.clone());
         }
         let errors = files.get("main.log").map(|log| errors_in_log(log)).unwrap_or_default();
+        let problems = files.get("main.log").map(|log| crate::log::problems_in_log(log)).unwrap_or_default();
         let pdf = files.get("main.pdf").cloned();
         let pages = engine.totalpages;
         let sync = engine.sync_index();
         self.tex = Some(engine);
         self.source = source;
         let pdf = pdf.ok_or_else(|| errors.first().cloned().unwrap_or_else(|| "no pages were produced".into()))?;
-        Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors, sync })
+        Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors, problems, sync })
     }
 }

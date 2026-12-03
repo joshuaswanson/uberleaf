@@ -181,6 +181,37 @@ else  begin str_room(1); append_char(c); {contribute |c| to the current string}
   end;
 end;
 @z
+
+File names are printed as in TeX Live: zero means absent and names with spaces are quoted.
+@x
+procedure print_file_name(@!n,@!a,@!e:integer);
+begin slow_print(a); slow_print(n); slow_print(e);
+end;
+@y
+procedure print_file_name(@!n,@!a,@!e:integer);
+var must_quote: boolean; {whether to quote the filename}
+@!j:pool_pointer; {index into |str_pool|}
+begin
+must_quote:=false;
+if a<>0 then begin j:=str_start[a];
+  while (not must_quote) and (j<str_start[a+1]) do begin
+    must_quote:=str_pool[j]=" "; incr(j); end; end;
+if n<>0 then begin j:=str_start[n];
+  while (not must_quote) and (j<str_start[n+1]) do begin
+    must_quote:=str_pool[j]=" "; incr(j); end; end;
+if e<>0 then begin j:=str_start[e];
+  while (not must_quote) and (j<str_start[e+1]) do begin
+    must_quote:=str_pool[j]=" "; incr(j); end; end;
+if must_quote then print_char("""");
+if a<>0 then for j:=str_start[a] to str_start[a+1]-1 do
+  if so(str_pool[j])<>"""" then print(so(str_pool[j]));
+if n<>0 then for j:=str_start[n] to str_start[n+1]-1 do
+  if so(str_pool[j])<>"""" then print(so(str_pool[j]));
+if e<>0 then for j:=str_start[e] to str_start[e+1]-1 do
+  if so(str_pool[j])<>"""" then print(so(str_pool[j]));
+if must_quote then print_char("""");
+end;
+@z
 @x
 @p procedure scan_file_name;
 label done;

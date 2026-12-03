@@ -12,6 +12,7 @@ import { showFiles, type ProjectFile } from "./files";
 import { findBar } from "./findbar";
 import { findInSource, wordsAround } from "./sync";
 import { initPreview, resetPreview, showPdf } from "./preview";
+import { initExport } from "./export";
 
 interface Header {
   pages: number;
@@ -359,6 +360,7 @@ function jumpToSource(event: MouseEvent) {
 desk.addEventListener("dblclick", jumpToSource);
 
 initPreview();
+initExport(() => crumbProject.textContent ?? "document", (message) => setStatus(message));
 initProjects({ openProject, openScratch: () => void openScratch() });
 
 setStatus("Preparing LaTeX, about half a minute on first launch", "busy");

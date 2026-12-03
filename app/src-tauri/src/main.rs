@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod export;
 mod overleaf;
 mod session;
 
@@ -70,7 +71,7 @@ fn package_listener(app: tauri::AppHandle) -> uberleaf_tex::packages::FetchListe
     })
 }
 
-fn start_engine(app: tauri::AppHandle, cache: PathBuf, generation: Arc<AtomicU64>) -> mpsc::Sender<Job> {
+fn start_engine(app: tauri::AppHandle, cache: PathBuf, generation: Arc<AtomicU64>, last_pdf: export::LastPdf) -> mpsc::Sender<Job> {
     let (sender, jobs) = mpsc::channel::<Job>();
     std::thread::Builder::new()
         .name("typesetter".into())
@@ -123,7 +124,10 @@ fn start_engine(app: tauri::AppHandle, cache: PathBuf, generation: Arc<AtomicU64
                 let partial: session::Partial = Arc::new(move |output| {
                     let _ = pages.send(InvokeResponseBody::Raw(encode(&output)));
                 });
-                let result = session.as_mut().unwrap().typeset(source.into_bytes(), cancelled, partial).map(|o| encode(&o));
+                let result = session.as_mut().unwrap().typeset(source.into_bytes(), cancelled, partial).map(|output| {
+                    last_pdf.set(output.pdf.clone());
+                    encode(&output)
+                });
                 let _ = reply.send(result);
             }
         })
@@ -193,8 +197,10 @@ fn main() {
         .setup(|app| {
             let cache = app.path().app_cache_dir()?;
             let generation = Arc::new(AtomicU64::new(0));
-            let jobs = start_engine(app.handle().clone(), cache, generation.clone());
+            let last_pdf = export::LastPdf::default();
+            let jobs = start_engine(app.handle().clone(), cache, generation.clone(), last_pdf.clone());
             app.manage(Engine { jobs, generation });
+            app.manage(last_pdf);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -202,6 +208,8 @@ fn main() {
             open_project,
             close_project,
             update_file,
+            export::export_pdf,
+            export::drag_pdf,
             overleaf::overleaf_login,
             overleaf::overleaf_logout,
             overleaf::overleaf_projects

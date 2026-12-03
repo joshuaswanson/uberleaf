@@ -7,6 +7,7 @@ edition = "2021"
 chrono = "0.4"
 flate2 = "1"
 md-5 = "0.10"
+regex = "1"
 
 [profile.dev]
 opt-level = 1

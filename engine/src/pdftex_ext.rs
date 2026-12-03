@@ -6,12 +6,16 @@ use crate::pdftex::{Tex, POOLSIZE};
 #[derive(Clone, Default)]
 pub struct ExtState {
     pub start_time: i64,
-    pub map_files: Vec<String>,
     pub glyph_unicode: std::collections::BTreeMap<Vec<u8>, GlyphUnicode>,
     pub page: crate::pdfstate::PageState,
     pub obj_tree: std::collections::HashMap<(i32, i32), i32>,
     pub job_id: Option<String>,
     pub zip: ZipStream,
+    pub fonts: crate::fonts::FontState,
+    pub vf_packets: Vec<Vec<std::sync::Arc<[u8]>>>,
+    pub packet: (usize, usize, usize),
+    pub packet_stack: Vec<((usize, usize, usize), i32)>,
+    pub last_match: Option<(Vec<u8>, Vec<Option<(usize, usize)>>)>,
 }
 
 /// The deflate stream of the PDF stream being written. Streams never span a
@@ -65,7 +69,7 @@ impl Tex {
         String::from_utf8_lossy(&bytes).into_owned()
     }
 
-    fn tex_string(&self, s: i32) -> Vec<u8> {
+    pub(crate) fn tex_string(&self, s: i32) -> Vec<u8> {
         (self.strstart[s]..self.strstart[s + 1]).map(|k| self.strpool[k]).collect()
     }
 
@@ -123,17 +127,31 @@ impl Tex {
         (0..len).map(|_| self.undump_int() as u8).collect()
     }
 
-    /// Appends bytes to the PDF output buffer the way pdftex.web's `pdf_out` does.
-    fn pdf_out_bytes(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            if self.pdfosmode && self.pdfptr + 1 > self.pdfbufsize {
-                self.pdfosgetosbuf(1);
-            } else if !self.pdfosmode && self.pdfptr + 1 > self.pdfbufsize {
-                self.pdfflush();
-            }
-            self.pdfbuf[self.pdfptr] = b;
-            self.pdfptr += 1;
+    fn pdf_room(&mut self, n: i32) {
+        if self.pdfosmode && n + self.pdfptr > self.pdfbufsize {
+            self.pdfosgetosbuf(n);
+        } else if !self.pdfosmode && n + self.pdfptr > self.pdfbufsize {
+            self.pdfflush();
         }
+    }
+
+    /// Appends bytes to the PDF output buffer as TeX Live's `pdf_puts` does.
+    pub(crate) fn pdf_out_bytes(&mut self, bytes: &[u8]) {
+        let Some(&last) = bytes.last() else { return };
+        if self.pdfosmode || bytes.len() as i32 + 1 <= self.pdfbufsize {
+            self.pdf_room(bytes.len() as i32 + 1);
+            for &b in bytes {
+                self.pdfbuf[self.pdfptr] = b;
+                self.pdfptr += 1;
+            }
+        } else {
+            for &b in bytes {
+                self.pdf_room(1);
+                self.pdfbuf[self.pdfptr] = b;
+                self.pdfptr += 1;
+            }
+        }
+        self.pdflastbyte = last as i32;
     }
 
     fn make_tex_string(&mut self, bytes: &[u8]) -> i32 {
@@ -224,15 +242,15 @@ impl Tex {
     }
 
     pub fn ext_checkimageb(&mut self, a0: i32) -> bool {
-        unimplemented!("checkimageb")
+        a0 & 1 != 0
     }
 
     pub fn ext_checkimagec(&mut self, a0: i32) -> bool {
-        unimplemented!("checkimagec")
+        a0 & 2 != 0
     }
 
     pub fn ext_checkimagei(&mut self, a0: i32) -> bool {
-        unimplemented!("checkimagei")
+        a0 & 4 != 0
     }
 
     pub fn ext_checkpdfrestore(&mut self, a0: i32, a1: i32) {
@@ -320,7 +338,7 @@ impl Tex {
     }
 
     pub fn ext_dopdffont(&mut self, a0: i32, a1: i32) {
-        unimplemented!("dopdffont")
+        self.do_pdf_font(a0, a1);
     }
 
     pub fn ext_dumpimagemeta(&mut self) {
@@ -370,9 +388,7 @@ impl Tex {
         r as i32
     }
 
-    pub fn ext_flushjbig2page0objects(&mut self) {
-        unimplemented!("flushjbig2page0objects")
-    }
+    pub fn ext_flushjbig2page0objects(&mut self) {}
 
     pub fn ext_garbagewarning(&mut self) {
         self.pdftex_warn("dangling objects discarded, no output file produced.");
@@ -451,7 +467,14 @@ impl Tex {
     }
 
     pub fn ext_getmatch(&mut self, a0: i32) {
-        unimplemented!("getmatch")
+        let found = self.rt.ext.last_match.as_ref().and_then(|(subject, groups)| {
+            let (start, end) = (*groups.get(a0 as usize)?)?;
+            let mut text = format!("{start}->").into_bytes();
+            text.extend_from_slice(&subject[start..end]);
+            Some(text)
+        });
+        let text = found.unwrap_or_else(|| b"-1->".to_vec());
+        self.pool_append(&text);
     }
 
     pub fn ext_getmd5sum(&mut self, a0: i32, a1: bool) {
@@ -508,11 +531,11 @@ impl Tex {
     }
 
     pub fn ext_hasfmentry(&mut self, a0: i32) -> bool {
-        unimplemented!("hasfmentry")
+        self.has_fm_entry(a0)
     }
 
     pub fn ext_hasspacechar(&mut self, a0: i32) -> bool {
-        unimplemented!("hasspacechar")
+        self.has_space_char(a0)
     }
 
     pub fn ext_imagecolordepth(&mut self, a0: i32) -> i32 {
@@ -565,7 +588,7 @@ impl Tex {
     }
 
     pub fn ext_isscalable(&mut self, a0: i32) -> bool {
-        unimplemented!("isscalable")
+        self.is_scalable(a0)
     }
 
     pub fn ext_libpdffinish(&mut self) {
@@ -573,7 +596,28 @@ impl Tex {
     }
 
     pub fn ext_matchstrings(&mut self, a0: i32, a1: i32, a2: i32, a3: bool) {
-        unimplemented!("matchstrings")
+        if self.poolptr + 10 >= POOLSIZE {
+            self.poolptr = POOLSIZE;
+            return;
+        }
+        let pattern = String::from_utf8_lossy(&self.tex_string(a0)).into_owned();
+        let regex = regex::bytes::RegexBuilder::new(&pattern).case_insensitive(a3).build();
+        let regex = match regex {
+            Ok(regex) => regex,
+            Err(e) => {
+                self.pdftex_warn(&format!("\\pdfmatch: {e}"));
+                self.pool_append(b"-1");
+                return;
+            }
+        };
+        let subject = self.tex_string(a1);
+        let count = if a2 < 0 { 10 } else { a2 as usize };
+        let groups = regex.captures(&subject).map(|caps| {
+            (0..count).map(|i| caps.get(i).map(|m| (m.start(), m.end()))).collect::<Vec<_>>()
+        });
+        let matched = groups.is_some();
+        self.rt.ext.last_match = groups.map(|g| (subject, g));
+        self.pool_append(if matched { b"1" } else { b"0" });
     }
 
     pub fn ext_matrixrecalculate(&mut self, a0: i32) {
@@ -594,11 +638,16 @@ impl Tex {
     }
 
     pub fn ext_newvfpacket(&mut self, a0: i32) -> i32 {
-        unimplemented!("newvfpacket")
+        let n = (self.fontec[a0] as i32 - self.fontbc[a0] as i32 + 1).max(0) as usize;
+        self.rt.ext.vf_packets.push(vec![std::sync::Arc::from(&[][..]); n]);
+        self.rt.ext.vf_packets.len() as i32 - 1
     }
 
     pub fn ext_packetbyte(&mut self) -> i32 {
-        unimplemented!("packetbyte")
+        let (base, index, pos) = self.rt.ext.packet;
+        self.rt.ext.packet.2 += 1;
+        self.vfpacketlength -= 1;
+        self.rt.ext.vf_packets[base][index][pos] as i32
     }
 
     pub fn ext_pdfassert(&mut self, a0: bool) {
@@ -610,21 +659,25 @@ impl Tex {
     }
 
     pub fn ext_pdfinitmapfile(&mut self, a0: &[u8]) {
-        if self.rt.ext.map_files.is_empty() {
-            self.rt.ext.map_files.push(String::from_utf8_lossy(a0).into_owned());
-        }
+        self.rt.ext.fonts.maps.init(&String::from_utf8_lossy(a0));
     }
 
     pub fn ext_pdfmapfile(&mut self, a0: i32) {
-        unimplemented!("pdfmapfile")
+        let s = self.tokenstostring(a0);
+        let item = self.tex_string(s);
+        self.process_map_item(&item, true);
+        self.flushstr(self.lasttokensstring);
     }
 
     pub fn ext_pdfmapline(&mut self, a0: i32) {
-        unimplemented!("pdfmapline")
+        let s = self.tokenstostring(a0);
+        let item = self.tex_string(s);
+        self.process_map_item(&item, false);
+        self.flushstr(self.lasttokensstring);
     }
 
     pub fn ext_pdfmaplinesp(&mut self) {
-        unimplemented!("pdfmaplinesp")
+        self.process_map_item(b"=pdftexspace PdfTeX-Space <pdftexspace.pfb", false);
     }
 
     pub fn ext_pdfmarkchar(&mut self, a0: i32, a1: i32) {
@@ -648,7 +701,9 @@ impl Tex {
     }
 
     pub fn ext_poppacketstate(&mut self) {
-        unimplemented!("poppacketstate")
+        let (packet, length) = self.rt.ext.packet_stack.pop().expect("pdfTeX error: packet stack empty, impossible to pop");
+        self.rt.ext.packet = packet;
+        self.vfpacketlength = length;
     }
 
     pub fn ext_printcreationdate(&mut self) {
@@ -681,7 +736,8 @@ impl Tex {
     }
 
     pub fn ext_pushpacketstate(&mut self) {
-        unimplemented!("pushpacketstate")
+        let state = (self.rt.ext.packet, self.vfpacketlength);
+        self.rt.ext.packet_stack.push(state);
     }
 
     pub fn ext_readimage(&mut self, a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32, a6: i32, a7: i32) -> i32 {
@@ -716,11 +772,17 @@ impl Tex {
     }
 
     pub fn ext_startpacket(&mut self, a0: i32, a1: i32) {
-        unimplemented!("startpacket")
+        let base = self.vfpacketbase[a0] as usize;
+        let index = (a1 - self.fontbc[a0] as i32) as usize;
+        self.rt.ext.packet = (base, index, 0);
+        self.vfpacketlength = self.rt.ext.vf_packets[base][index].len() as i32;
     }
 
     pub fn ext_storepacket(&mut self, a0: i32, a1: i32, a2: i32) {
-        unimplemented!("storepacket")
+        let data = self.tex_string(a2);
+        let base = self.vfpacketbase[a0] as usize;
+        let index = (a1 - self.fontbc[a0] as i32) as usize;
+        self.rt.ext.vf_packets[base][index] = data.into();
     }
 
     pub fn ext_texbopenin(&mut self, a0: i32) -> bool {
@@ -763,7 +825,7 @@ impl Tex {
     }
 
     pub fn ext_writefontstuff(&mut self) {
-        unimplemented!("writefontstuff")
+        self.write_font_stuff();
     }
 
     pub fn ext_writeimage(&mut self, a0: i32) {

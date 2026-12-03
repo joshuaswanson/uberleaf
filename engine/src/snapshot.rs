@@ -195,6 +195,20 @@ impl Tex {
         r.trie.restore(&mut self.trie);
     }
 
+    /// The PDF of the pages shipped out so far, finished on a copy so this run carries on.
+    pub fn pages_so_far(&self, pdf_name: &str) -> Option<Vec<u8>> {
+        crate::runtime::install_quiet_jump_hook();
+        let mut copy = self.clone();
+        copy.rt.ext.snapshots = None;
+        copy.rt.ext.page_hook = None;
+        copy.rt.terminal_output.clear();
+        let finished = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| copy.closefilesandterminate()));
+        if let Err(payload) = finished {
+            payload.downcast_ref::<crate::runtime::JumpOut>()?;
+        }
+        copy.rt.vfs.files.get(pdf_name).map(|bytes| bytes.to_vec())
+    }
+
     /// Continues typesetting from a restored snapshot to the end of the job.
     pub fn resume(&mut self) {
         crate::runtime::install_quiet_jump_hook();

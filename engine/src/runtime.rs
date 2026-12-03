@@ -9,6 +9,9 @@ use crate::texlive::{SearchKind, TexLive};
 /// Unwinds to a program-level label of TeX's main body (`goto end_of_TEX`).
 pub struct JumpOut(pub i32);
 
+/// Unwinds out of a run that a newer edit has made pointless.
+pub struct Cancelled;
+
 pub fn rt_round(x: f64) -> i32 {
     x.round() as i32
 }
@@ -308,7 +311,7 @@ impl Vfs {
             }
         }
         let texlive = self.texlive.as_ref()?;
-        on_disk(texlive.find(name, SearchKind::Tex)?.to_path_buf())
+        on_disk(texlive.find(name, SearchKind::Tex)?)
     }
 
     /// Finds a file by bare name in the editor buffers, the search directories
@@ -682,7 +685,8 @@ pub fn install_quiet_jump_hook() {
     ONCE.call_once(|| {
         let default = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            if info.payload().downcast_ref::<JumpOut>().is_none() {
+            let payload = info.payload();
+            if payload.downcast_ref::<JumpOut>().is_none() && payload.downcast_ref::<Cancelled>().is_none() {
                 default(info);
             }
         }));

@@ -2,6 +2,7 @@
 
 mod log;
 mod overleaf;
+mod realtime;
 mod session;
 mod sync;
 
@@ -167,8 +168,21 @@ fn close_project(engine: tauri::State<'_, Engine>) -> Result<(), String> {
     engine.0.send(Job::Load(overleaf::Files::new())).map_err(|e| e.to_string())
 }
 
+/// Downloads a binary file from a project, like a newly uploaded figure, and hands it to the typesetter.
+#[tauri::command]
+async fn fetch_project_file(
+    project_id: String,
+    file_id: String,
+    path: String,
+    engine: tauri::State<'_, Engine>,
+) -> Result<(), String> {
+    let bytes = overleaf::fetch_file(&project_id, &file_id).await?;
+    engine.0.send(Job::Update(path, bytes)).map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
+        .manage(realtime::Realtime::default())
         .setup(|app| {
             let cache = app.path().app_cache_dir()?;
             let sync_map = sync::SyncMap::default();
@@ -183,9 +197,16 @@ fn main() {
             open_project,
             close_project,
             update_file,
+            fetch_project_file,
             overleaf::overleaf_login,
             overleaf::overleaf_logout,
-            overleaf::overleaf_projects
+            overleaf::overleaf_projects,
+            overleaf::overleaf_session,
+            overleaf::overleaf_request,
+            overleaf::overleaf_upload,
+            realtime::realtime_connect,
+            realtime::realtime_disconnect,
+            realtime::realtime_emit
         ])
         .run(tauri::generate_context!())
         .expect("error while running uberleaf");

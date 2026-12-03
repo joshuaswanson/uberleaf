@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc && vite build",
     "tauri": "tauri",
-    "test": "esbuild tests/latex.test.ts --bundle --platform=node --log-level=error --outfile=node_modules/.cache/latex.test.js && node node_modules/.cache/latex.test.js"
+    "test": "esbuild tests/latex.test.ts --bundle --platform=node --log-level=error --outfile=node_modules/.cache/latex.test.js && node node_modules/.cache/latex.test.js && esbuild tests/ot.test.ts --bundle --platform=node --log-level=error --outfile=node_modules/.cache/ot.test.js && node node_modules/.cache/ot.test.js && esbuild tests/sync.test.ts --bundle --platform=node --log-level=error --format=esm --outfile=node_modules/.cache/sync.test.mjs && node node_modules/.cache/sync.test.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",

@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
-import { Decoration } from "@codemirror/view";
+import { Decoration, type ViewUpdate } from "@codemirror/view";
 import { StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { gotoLine, openSearchPanel } from "@codemirror/search";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
@@ -24,6 +24,8 @@ import { problemGutter, renderProblems, showDiagnostics, type Problem } from "./
 import { spellCheck } from "./spell";
 import { initWordCount, updateWordCount } from "./wordcount";
 import { setWorkspace } from "./projectindex";
+import { collab, collabExtensions, startCollab, type CollabHost } from "./collab";
+import { setHistoryProject } from "./history";
 
 interface Header {
   pages: number;
@@ -54,7 +56,7 @@ const crumbFile = document.getElementById("crumb-file")!;
 const scratchKey = "uberleaf:draft";
 let project: OpenProject | null = null;
 
-/** Edits to Overleaf projects, kept on this Mac until syncing exists, with the Overleaf text each began from. */
+/** Edits that haven't reached Overleaf yet, with the Overleaf text each began from. */
 interface SavedEdit {
   base: string;
   text: string;
@@ -187,11 +189,12 @@ const extensions = [
   EditorView.updateListener.of((update) => {
     if ((update.selectionSet || update.docChanged) && update.view.hasFocus) followCursor();
     if (update.docChanged) {
-      void edited(update.state.doc.toString());
+      void edited(update.state.doc.toString(), update);
       updateWordCount(update.state);
     }
     if (update.docChanged || update.selectionSet) workspaceChanged();
   }),
+  collabExtensions,
 ];
 
 const editor = new EditorView({
@@ -200,12 +203,25 @@ const editor = new EditorView({
   parent: document.getElementById("editor")!,
 });
 
-async function edited(text: string) {
+const collabHost: CollabHost = {
+  editor,
+  extensions,
+  project: () => project,
+  savedEdits,
+  storeEdits,
+  showFile: (path) => showFile(path),
+  refreshTree: () => refreshTree(),
+  requestTypeset: () => requestTypeset(),
+  setStatus: (text, kind) => setStatus(text, kind),
+  hideNotice: () => (notice.hidden = true),
+};
+
+async function edited(text: string, update: ViewUpdate) {
   if (!project) {
     localStorage.setItem(scratchKey, text);
   } else {
     project.texts.set(project.current, text);
-    saveEdit(project, project.current, text);
+    if (!collab()?.local(project.current, update)) saveEdit(project, project.current, text);
     if (project.current !== project.root) {
       await invoke("update_file", { path: project.current, text });
     }
@@ -304,12 +320,15 @@ function showFile(path: string) {
   workspaceChanged();
   showDiagnostics(editor, problems, currentPath(), rootPath(), knownFile);
   updateWordCount();
+  collab()?.fileShown();
 }
 
 function refreshTree() {
   if (!project) return;
   const { id, name, files, root, current, edited } = project;
-  showFiles({ projectId: id, projectName: name, files, root, current, edited, select: showFile });
+  const live = collab();
+  const sync = live ? { folders: live.folders(), actions: live.actions } : {};
+  showFiles({ projectId: id, projectName: name, files, root, current, edited, select: showFile, ...sync });
 }
 
 function startDocument(name: string, file: string, source: string) {
@@ -358,6 +377,8 @@ async function openProject(chosen: Project): Promise<boolean> {
     startDocument(chosen.name, opened.root, texts.get(opened.root)!);
     refreshTree();
     if (changed.length > 0) warnAboutNewerVersions(project, changed);
+    startCollab(collabHost, project);
+    setHistoryProject(chosen.id, (path) => setStatus(`Restored ${path}`));
     return true;
   } catch (error) {
     setStatus(`Couldn't open ${chosen.name}: ${error}`, "failed");
@@ -368,6 +389,8 @@ async function openProject(chosen: Project): Promise<boolean> {
 async function openScratch() {
   await invoke("close_project");
   project = null;
+  startCollab(collabHost, null);
+  setHistoryProject(null);
   notice.hidden = true;
   showFiles(null);
   startDocument("Scratch", "main.tex", localStorage.getItem(scratchKey) ?? sample);
@@ -446,7 +469,7 @@ function replaceFile(path: string, text: string) {
   }
   project.texts.set(path, text);
   project.states.delete(path);
-  saveEdit(project, path, text);
+  if (!collab()?.localText(path, text)) saveEdit(project, path, text);
   if (path === project.root) requestTypeset();
   else void invoke("update_file", { path, text }).then(requestTypeset);
   workspaceChanged();

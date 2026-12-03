@@ -31,18 +31,19 @@ const treeHost = document.getElementById("files-tree")!;
 
 const ICONS = {
   chevron: '<path d="M6 4.5 9.5 8 6 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>',
-  folder: '<path d="M2 4.5c0-.8.7-1.5 1.5-1.5h2.8l1.4 1.5h4.8c.8 0 1.5.7 1.5 1.5v5.5c0 .8-.7 1.5-1.5 1.5h-9c-.8 0-1.5-.7-1.5-1.5Z" fill="currentColor" opacity=".55"/>',
-  tex: '<path d="M4 2.5h5l3 3v8H4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6 8h4M6 10.5h4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/>',
-  bib: '<path d="M4 3h7.5v10H5a1 1 0 0 1-1-1Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M4 11.5a1 1 0 0 1 1-1h6.5" fill="none" stroke="currentColor" stroke-width="1.1"/>',
-  image: '<rect x="2.5" y="3.5" width="11" height="9" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="m4 11 2.8-3 2 2 1.4-1.4L12 11" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round"/>',
-  other: '<path d="M4 2.5h5l3 3v8H4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/>',
+  folder: '<g class="folder-closed"><path d="M1.75 4A1.25 1.25 0 0 1 3 2.75h3.1l1.5 1.5H13A1.25 1.25 0 0 1 14.25 5.5v6.75A1.25 1.25 0 0 1 13 13.5H3a1.25 1.25 0 0 1-1.25-1.25Z" fill="currentColor" fill-opacity=".5"/><path d="M1.75 6.4h12.5v5.85A1.25 1.25 0 0 1 13 13.5H3a1.25 1.25 0 0 1-1.25-1.25Z" fill="currentColor" fill-opacity=".9"/></g><g class="folder-open"><path d="M1.75 4A1.25 1.25 0 0 1 3 2.75h3.1l1.5 1.5H12A1.25 1.25 0 0 1 13.25 5.5V7H1.75Z" fill="currentColor" fill-opacity=".5"/><path d="M3.5 6.6h10.9a.6.6 0 0 1 .58.75l-1.3 5.2a1.25 1.25 0 0 1-1.2.95H2.4a.6.6 0 0 1-.58-.75l1.1-5.4a.9.9 0 0 1 .58-.75Z" fill="currentColor" fill-opacity=".9"/></g>',
+  tex: '<path d="M4.75 1.75h4.5l3 3v8.5a1 1 0 0 1-1 1h-6.5a1 1 0 0 1-1-1v-10.5a1 1 0 0 1 1-1Z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.25 1.75v2.5a.5.5 0 0 0 .5.5h2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.6 7.6 9.4 11.9" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
+  bib: '<path d="M4.75 1.75h6.5a1 1 0 0 1 1 1v10.5a1 1 0 0 1-1 1h-6.5a1 1 0 0 1-1-1V2.75a1 1 0 0 1 1-1Z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.2"/><path d="M5.9 1.9v12.2" stroke="currentColor" stroke-width="1.1"/><path d="M8.25 1.75v4.6l1.25-.95 1.25.95v-4.6Z" fill="currentColor"/>',
+  image: '<rect x="1.9" y="2.9" width="12.2" height="10.2" rx="1.6" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.2"/><circle cx="10.6" cy="6.1" r="1.25" fill="currentColor"/><path d="M2.5 11.3 6 7.9l2.9 2.9 1.4-1.3 3.2 2.9v.4a.6.6 0 0 1-.6.6H3.1a.6.6 0 0 1-.6-.6Z" fill="currentColor" fill-opacity=".7"/>',
+  pdf: '<path d="M4.75 1.75h4.5l3 3v8.5a1 1 0 0 1-1 1h-6.5a1 1 0 0 1-1-1v-10.5a1 1 0 0 1 1-1Z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.25 1.75v2.5a.5.5 0 0 0 .5.5h2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><rect x="5.6" y="8" width="4.8" height="3.6" rx=".8" fill="currentColor"/>',
+  other: '<path d="M4.75 1.75h4.5l3 3v8.5a1 1 0 0 1-1 1h-6.5a1 1 0 0 1-1-1v-10.5a1 1 0 0 1 1-1Z" fill="currentColor" fill-opacity=".14" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M9.25 1.75v2.5a.5.5 0 0 0 .5.5h2.5" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M6.2 8.6h3.6M6.2 11h2.4" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-opacity=".7"/>',
 };
 
 function icon(name: keyof typeof ICONS, className = "tree-icon"): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 16 16");
   svg.setAttribute("aria-hidden", "true");
-  svg.classList.add(className);
+  svg.classList.add(...className.split(" "));
   svg.innerHTML = ICONS[name];
   return svg;
 }
@@ -51,7 +52,8 @@ function kind(path: string): keyof typeof ICONS {
   const ext = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
   if (["tex", "ltx", "sty", "cls", "def", "cfg", "clo", "dtx", "tikz"].includes(ext)) return "tex";
   if (["bib", "bst", "bbx", "cbx"].includes(ext)) return "bib";
-  if (["png", "jpg", "jpeg", "pdf", "eps", "svg", "gif"].includes(ext)) return "image";
+  if (ext === "pdf" || ext === "eps") return "pdf";
+  if (["png", "jpg", "jpeg", "svg", "gif", "webp"].includes(ext)) return "image";
   return "other";
 }
 
@@ -106,7 +108,7 @@ function renderFolder(folder: Folder, prefix: string, depth: number, open: FileT
     const label = document.createElement("span");
     label.className = "tree-label";
     label.textContent = name;
-    row.append(icon("chevron", "tree-chevron"), icon("folder"), label);
+    row.append(icon("chevron", "tree-chevron"), icon("folder", "tree-icon icon-folder"), label);
     const children = renderFolder(folder.folders.get(name)!, `${path}/`, depth + 1, open, collapsed);
     children.hidden = !expanded;
     attachActions(row, open, { path, folder: path, isFolder: true });
@@ -135,7 +137,8 @@ function renderFolder(folder: Folder, prefix: string, depth: number, open: FileT
     const label = document.createElement("span");
     label.className = "tree-label";
     label.textContent = file.path.slice(prefix.length);
-    row.append(icon(kind(file.path)), label);
+    const type = kind(file.path);
+    row.append(icon(type, `tree-icon icon-${type}`), label);
     if (file.path === open.root) {
       const badge = document.createElement("span");
       badge.className = "tree-badge";
@@ -185,7 +188,7 @@ export function showFiles(open: FileTree | null) {
 }
 
 let shown: FileTree | null = null;
-const head = pane.querySelector(".files-head")!;
+const filesPane = document.getElementById("files-pane")!;
 
 const ACTION_ICONS = {
   doc: '<path d="M4 2.5h5l3 3v8H4Z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M8 7.5v4M6 9.5h4" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/>',
@@ -204,7 +207,7 @@ function actionButton(label: string, svg: string, run: () => void): HTMLButtonEl
 }
 
 function showHeadActions(open: FileTree) {
-  head.querySelector(".files-actions")?.remove();
+  filesPane.querySelector(".files-actions")?.remove();
   const actions = open.actions;
   if (!actions?.canEdit()) return;
   const bar = document.createElement("div");
@@ -214,7 +217,7 @@ function showHeadActions(open: FileTree) {
     actionButton("New folder", ACTION_ICONS.folder, () => askName("", "", (name) => void actions.createFolder("", name))),
     actionButton("Upload files", ACTION_ICONS.upload, () => pickFiles((files) => void actions.upload("", files))),
   );
-  head.append(bar);
+  filesPane.append(bar);
 }
 
 function pickFiles(chosen: (files: File[]) => void) {

@@ -163,6 +163,7 @@ button { font: inherit; color: inherit; }
 }
 
 body:not(.with-sidebar) .files-head { padding-left: var(--chrome-inset); }
+body:not(.with-sidebar) .files-title { visibility: hidden; }
 
 .files-title {
   margin: 0;
@@ -340,8 +341,14 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 .tree-chevron { width: 12px; height: 12px; flex: none; color: var(--faint); transition: transform 120ms ease; }
 [aria-expanded="true"] > .tree-folder-row .tree-chevron { transform: rotate(90deg); }
 
-.tree-icon { width: 15px; height: 15px; flex: none; color: #8b93a1; }
-.tree-folder-row .tree-icon { color: #9aa3b0; }
+.tree-icon { width: 16px; height: 16px; flex: none; color: #8b93a1; }
+.icon-tex { color: #2d7a57; }
+.icon-bib { color: #b7791f; }
+.icon-image { color: #8a5cc2; }
+.icon-pdf { color: #c4453a; }
+.tree-icon .folder-open, [aria-expanded="true"] > .tree-folder-row .folder-closed { display: none; }
+[aria-expanded="true"] > .tree-folder-row .folder-open { display: inline; }
+.tree-folder-row .tree-icon { color: #8f9bb0; }
 .tree-file { padding-left: calc(24px + var(--depth) * 14px); }
 
 .tree-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -362,7 +369,6 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 .tree-file[aria-disabled="true"] { color: var(--faint); cursor: default; }
 .tree-file[aria-disabled="true"] .tree-icon { color: #c3c8d0; }
 .tree-file[aria-current="true"] { background: var(--accent-tint); color: var(--accent-strong); font-weight: 600; }
-.tree-file[aria-current="true"] .tree-icon { color: var(--accent); }
 
 @media (prefers-reduced-motion: reduce) { .tree-chevron { transition: none; } }
 
@@ -669,7 +675,9 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 
 .files-head { gap: 8px; }
 .files-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.files-actions { display: flex; gap: 2px; flex: none; }
+.files-actions { position: absolute; top: 3px; right: 9px; display: flex; gap: 2px; }
+#files-pane { position: relative; }
+#files-pane.collapsed .files-actions { display: none; }
 
 .files-action {
   all: unset;

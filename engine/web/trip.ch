@@ -39,3 +39,9 @@
 @y
 @d mem_top==3000 {largest index in the |mem| array dumped by \.{INITEX};
 @z
+@x
+  if abs(mem[p+glue_offset].int)<@'4000000 then print("?.?")
+  else if abs(g)>float_constant(20000) then
+@y
+  if abs(g)>float_constant(20000) then
+@z

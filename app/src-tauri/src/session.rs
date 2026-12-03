@@ -25,6 +25,7 @@ pub struct Output {
     pub resumed_after: i32,
     pub millis: f64,
     pub errors: Vec<String>,
+    pub sync: uberleaf_tex::synctex::SyncIndex,
 }
 
 pub struct Session {
@@ -163,9 +164,10 @@ impl Session {
         let errors = files.get("main.log").map(|log| errors_in_log(log)).unwrap_or_default();
         let pdf = files.get("main.pdf").cloned();
         let pages = engine.totalpages;
+        let sync = engine.sync_index();
         self.tex = Some(engine);
         self.source = source;
         let pdf = pdf.ok_or_else(|| errors.first().cloned().unwrap_or_else(|| "no pages were produced".into()))?;
-        Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors })
+        Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors, sync })
     }
 }

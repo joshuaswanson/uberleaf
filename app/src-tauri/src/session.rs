@@ -38,6 +38,7 @@ pub struct Session {
     source: Vec<u8>,
     carried: HashMap<String, Arc<Vec<u8>>>,
     project: HashMap<String, Arc<Vec<u8>>>,
+    shown: Instant,
 }
 
 fn vfs(texlive: &Option<Arc<TexLive>>) -> Vfs {
@@ -85,16 +86,25 @@ impl Session {
             source: Vec::new(),
             carried: HashMap::new(),
             project: HashMap::new(),
+            shown: Instant::now(),
         }
     }
 
-    /// Swaps in a new version of a project file. Snapshots only track the root document,
-    /// so the next `typeset` is a full run.
+    /// Swaps in a new version of a project file. The next `typeset` resumes from the last
+    /// page shipped before the job first opened that file, or starts over if there is none.
     pub fn update_file(&mut self, path: &str, bytes: Arc<Vec<u8>>) {
+        self.project.insert(path.to_string(), bytes);
+        if self.tex.is_some() {
+            let mut snapshots = self.snapshots.lock().unwrap();
+            let before = snapshots.iter().take_while(|s| !s.has_opened(path)).count();
+            if before > 0 {
+                snapshots.truncate(before);
+                return;
+            }
+        }
         self.tex = None;
         self.snapshots.lock().unwrap().clear();
         self.source.clear();
-        self.project.insert(path.to_string(), bytes);
     }
 
     /// Starts over with another project's files; the next `typeset` is a full run.
@@ -132,6 +142,9 @@ impl Session {
                 engine.restore(&snapshots[index]);
                 drop(snapshots);
                 engine.rt.terminal_output.clear();
+                for (name, bytes) in &self.project {
+                    engine.rt.vfs.files.insert(name.clone(), bytes.clone());
+                }
                 engine.rt.replace_input(MAIN, source.clone());
                 let resumed_after = engine.totalpages;
                 (engine, resumed_after, false)
@@ -143,7 +156,7 @@ impl Session {
                 (engine, 0, true)
             }
         };
-        engine.rt.ext.page_hook = Some(page_hook(start, resumed_after, cancelled, partial));
+        engine.rt.ext.page_hook = Some(page_hook(start, self.shown, resumed_after, cancelled, partial));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if fresh {
                 engine.run()
@@ -179,6 +192,7 @@ impl Session {
         self.tex = Some(engine);
         self.source = source;
         let pdf = pdf.ok_or_else(|| errors.first().cloned().unwrap_or_else(|| "no pages were produced".into()))?;
+        self.shown = Instant::now();
         Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors, problems, sync })
     }
 }
@@ -186,18 +200,22 @@ impl Session {
 pub type Cancelled = Arc<dyn Fn() -> bool + Send + Sync>;
 pub type Partial = Arc<dyn Fn(Output) + Send + Sync>;
 
+/// A newer edit abandons a run only while the preview is fresher than this, so continuous
+/// typing still shows a result at least this often.
+const STALE_AFTER: Duration = Duration::from_millis(800);
+
 /// Runs shorter than this never show partial results; longer ones show them at most this often.
 const PARTIAL_AFTER: Duration = Duration::from_millis(200);
 const PARTIAL_EVERY: Duration = Duration::from_millis(600);
 
 /// Checks for cancellation at every page boundary and, on long runs, hands out the pages so far.
-fn page_hook(start: Instant, resumed_after: i32, cancelled: Cancelled, partial: Partial) -> PageHook {
+fn page_hook(start: Instant, shown: Instant, resumed_after: i32, cancelled: Cancelled, partial: Partial) -> PageHook {
     let last = Mutex::new(None::<Instant>);
     Arc::new(move |tex: &mut Tex| {
-        if cancelled() {
+        let now = Instant::now();
+        if cancelled() && shown.elapsed() < STALE_AFTER {
             return true;
         }
-        let now = Instant::now();
         let mut last = last.lock().unwrap();
         let due = now.duration_since(start) >= PARTIAL_AFTER && last.map_or(true, |t| now.duration_since(t) >= PARTIAL_EVERY);
         if due && tex.totalpages > resumed_after {
@@ -221,7 +239,6 @@ fn page_hook(start: Instant, resumed_after: i32, cancelled: Cancelled, partial: 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn long_document(marker: &str) -> Vec<u8> {
         let paragraph = "Typesetting keeps going while the first pages are already on screen. ".repeat(40);
@@ -230,7 +247,7 @@ mod tests {
     }
 
     #[test]
-    fn streams_partial_pages_and_gives_up_when_superseded() {
+    fn streams_partial_pages_and_gives_up_when_superseded_early() {
         let Some(texlive) = TexLive::discover().map(Arc::new) else { return };
         let texlive = Some(texlive);
         let mut session = Session::new(texlive.clone(), build_format(&texlive).unwrap());
@@ -247,9 +264,7 @@ mod tests {
             assert!(output.pdf.starts_with(b"%PDF") && output.pdf.ends_with(b"%%EOF\n"));
         }
 
-        let calls = Arc::new(AtomicUsize::new(0));
-        let counter = calls.clone();
-        let superseded: Cancelled = Arc::new(move || counter.fetch_add(1, Ordering::Relaxed) >= 3);
+        let superseded: Cancelled = Arc::new(|| true);
         let quiet: Partial = Arc::new(|_| {});
         let started = Instant::now();
         let result = session.typeset(long_document("Second."), superseded, quiet.clone());
@@ -259,5 +274,44 @@ mod tests {
         let last = session.typeset(long_document("Third."), never, quiet).unwrap();
         assert_eq!(last.pages, full.pages);
         assert!(last.errors.is_empty());
+    }
+
+    /// The PDF without its creation time, modification time and the ID derived from them,
+    /// which differ between sessions.
+    fn undated(pdf: &[u8]) -> Vec<u8> {
+        let mut out = pdf.to_vec();
+        for (key, close) in [(&b"/CreationDate (D:"[..], b')'), (&b"/ModDate (D:"[..], b')'), (&b"/ID ["[..], b']')] {
+            if let Some(at) = out.windows(key.len()).position(|w| w == key) {
+                let end = at + key.len() + out[at + key.len()..].iter().position(|&b| b == close).unwrap();
+                out[at + key.len()..end].fill(b'0');
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn editing_an_input_file_resumes_before_it_and_matches_a_full_run() {
+        let Some(texlive) = TexLive::discover().map(Arc::new) else { return };
+        let texlive = Some(texlive);
+        let format = build_format(&texlive).unwrap();
+        let paragraph = "Earlier pages stay as they were while a later chapter changes. ".repeat(40);
+        let pages: String = (0..4).map(|i| format!("\\section{{Part {i}}}\n{paragraph}\n\\newpage\n")).collect();
+        let main = format!("\\documentclass{{article}}\n\\begin{{document}}\n{pages}\\input{{sections/late}}\n\\end{{document}}\n").into_bytes();
+        let chapter = |text: &str| Arc::new(format!("\\section{{Late}}\n{text}\n").into_bytes());
+        let never: Cancelled = Arc::new(|| false);
+        let quiet: Partial = Arc::new(|_| {});
+
+        let mut session = Session::new(texlive.clone(), format.clone());
+        session.load(HashMap::from([("sections/late.tex".to_string(), chapter("Before the edit."))]));
+        session.typeset(main.clone(), never.clone(), quiet.clone()).unwrap();
+        session.update_file("sections/late.tex", chapter("After the edit, with more words."));
+        let resumed = session.typeset(main.clone(), never.clone(), quiet.clone()).unwrap();
+        assert!(resumed.resumed_after >= 3, "resumed after {} pages", resumed.resumed_after);
+
+        let mut fresh = Session::new(texlive, format);
+        fresh.load(HashMap::from([("sections/late.tex".to_string(), chapter("After the edit, with more words."))]));
+        let full = fresh.typeset(main, never, quiet).unwrap();
+        assert_eq!(resumed.pages, full.pages);
+        assert!(undated(&resumed.pdf) == undated(&full.pdf), "the resumed PDF differs from a full run");
     }
 }

@@ -25,6 +25,7 @@ pub struct Output {
     pub resumed_after: i32,
     pub millis: f64,
     pub errors: Vec<String>,
+    pub problems: Vec<crate::log::Problem>,
 }
 
 pub struct Session {
@@ -161,11 +162,12 @@ impl Session {
             self.carried.insert(name.clone(), bytes.clone());
         }
         let errors = files.get("main.log").map(|log| errors_in_log(log)).unwrap_or_default();
+        let problems = files.get("main.log").map(|log| crate::log::problems_in_log(log)).unwrap_or_default();
         let pdf = files.get("main.pdf").cloned();
         let pages = engine.totalpages;
         self.tex = Some(engine);
         self.source = source;
         let pdf = pdf.ok_or_else(|| errors.first().cloned().unwrap_or_else(|| "no pages were produced".into()))?;
-        Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors })
+        Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors, problems })
     }
 }

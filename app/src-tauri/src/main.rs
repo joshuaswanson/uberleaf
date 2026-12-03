@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod log;
 mod overleaf;
 mod session;
 
@@ -42,6 +43,7 @@ fn encode(output: &session::Output) -> Vec<u8> {
         "resumedAfter": output.resumed_after,
         "millis": output.millis,
         "errors": output.errors,
+        "problems": output.problems,
     })
     .to_string();
     let mut bytes = (header.len() as u32).to_le_bytes().to_vec();

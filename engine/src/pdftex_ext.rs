@@ -17,6 +17,7 @@ pub struct ExtState {
     pub packet_stack: Vec<((usize, usize, usize), i32)>,
     pub last_match: Option<(Vec<u8>, Vec<Option<(usize, usize)>>)>,
     pub snapshots: Option<crate::snapshot::SnapshotSink>,
+    pub sync: crate::synctex::SyncState,
 }
 
 /// The deflate stream of the PDF stream being written. Streams never span a
@@ -65,7 +66,7 @@ fn hex_upper(bytes: &[u8]) -> Vec<u8> {
 }
 
 impl Tex {
-    fn name_of_file(&self) -> String {
+    pub(crate) fn name_of_file(&self) -> String {
         let bytes: Vec<u8> = (1..=self.namelength).map(|k| self.nameoffile[k]).collect();
         String::from_utf8_lossy(&bytes).into_owned()
     }

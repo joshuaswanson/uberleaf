@@ -3952,6 +3952,7 @@ impl Tex {
             }
         }
         self.mem[p].set_hh_rh(0);
+        self.ext_synctag(p);
         __result = p;
         __result
     }
@@ -4049,6 +4050,7 @@ impl Tex {
                 }
                 2 => {
                     self.mem[r].set_hh_rh(0);
+                    self.ext_synctag(r);
                     __result = r;
                     pc_sm77 = 3;
                 }
@@ -5126,6 +5128,7 @@ impl Tex {
         } else {
             { let __v = self.mem[q].hh_rh(); self.avail = __v; }
             self.mem[q].set_hh_rh(0);
+            self.ext_synctag(q);
         }
         self.mem[q].set_hh_lh(i);
         self.mem[q].set_hh_rh(0);
@@ -6688,6 +6691,7 @@ impl Tex {
                         } else {
                             { let __v = self.mem[self.mem[(r + 2)].hh_lh()].hh_rh(); self.avail = __v; }
                             { let i157 = self.mem[(r + 2)].hh_lh(); let __v = 0; self.mem[i157].set_hh_rh(__v); }
+                            self.ext_synctag(self.mem[(r + 2)].hh_lh());
                         }
                         { let i158 = self.mem[(r + 2)].hh_lh(); let __v = self.mem[self.mem[(p + 2)].hh_lh()].hh_b0(); self.mem[i158].set_hh_b0(__v); }
                         { let i159 = self.mem[(r + 2)].hh_lh(); let __v = self.mem[self.mem[(p + 2)].hh_lh()].hh_b1(); self.mem[i159].set_hh_b1(__v); }
@@ -6721,6 +6725,7 @@ impl Tex {
                 words = (words - 1);
                 { let __v = self.mem[(p + words)]; self.mem[(r + words)] = __v; }
             }
+            self.ext_synccopy(r, p);
             self.mem[q].set_hh_rh(r);
             q = r;
             { let __v = self.mem[p].hh_rh(); p = __v; }
@@ -11013,6 +11018,7 @@ impl Tex {
                                                                 } else {
                                                                     { let __v = self.mem[q].hh_rh(); self.avail = __v; }
                                                                     self.mem[q].set_hh_rh(0);
+                                                                    self.ext_synctag(q);
                                                                 }
                                                                 self.mem[p].set_hh_rh(q);
                                                                 { let __v = self.curtok; self.mem[q].set_hh_lh(__v); }
@@ -13995,6 +14001,7 @@ impl Tex {
             } else {
                 { let __v = self.mem[q].hh_rh(); self.avail = __v; }
                 self.mem[q].set_hh_rh(0);
+                self.ext_synctag(q);
             }
             self.mem[p].set_hh_rh(q);
             self.mem[q].set_hh_lh(t);
@@ -14056,6 +14063,7 @@ impl Tex {
                                     } else {
                                         { let __v = self.mem[q].hh_rh(); self.avail = __v; }
                                         self.mem[q].set_hh_rh(0);
+                                        self.ext_synctag(q);
                                     }
                                     self.mem[p].set_hh_rh(q);
                                     { let __v = self.mem[r].hh_lh(); self.mem[q].set_hh_lh(__v); }
@@ -16074,6 +16082,7 @@ impl Tex {
                     pc_sm333 = 1;
                 }
                 1 => {
+                    self.ext_syncfileopened();
                     { let __v = self.amakenamestring(self.inputfile[self.curinput.indexfield]); self.curinput.namefield = __v; }
                     if (self.jobname == 0) {
                         { let __v = self.curname; self.jobname = __v; }
@@ -17993,6 +18002,7 @@ impl Tex {
                                             6 => {
                                                 { let __v = self.mem[(p + 1)]; self.mem[4999988] = __v; }
                                                 { let __v = self.mem[p].hh_rh(); self.mem[4999988].set_hh_rh(__v); }
+                                                self.ext_synccopy(4999988, p);
                                                 p = 4999988;
                                                 { pc_sm399 = 1; continue 'sm399; }
                                             }
@@ -23162,6 +23172,7 @@ impl Tex {
                                 { let __v = self.mem[p].hh_b0(); self.f = __v; }
                                 { let __v = self.mem[p].hh_b1(); self.c = __v; }
                                 if ((((self.fontbc[self.f] as i32) <= self.c) && (self.c <= (self.fontec[self.f] as i32))) && (self.fontinfo[(self.charbase[self.f] + self.c)].qqqq_b0() > 0)) {
+                                    self.ext_syncglyph(p, self.curh, self.curv, self.fontinfo[(self.widthbase[self.f] + self.fontinfo[(self.charbase[self.f] + self.c)].qqqq_b0())].int(), self.f);
                                     if ((self.pdffonttype[self.f] as i32) == 0) {
                                         self.dovf(self.f);
                                     }
@@ -23461,6 +23472,7 @@ impl Tex {
                                             6 => {
                                                 { let __v = self.mem[(p + 1)]; self.mem[4999988] = __v; }
                                                 { let __v = self.mem[p].hh_rh(); self.mem[4999988].set_hh_rh(__v); }
+                                                self.ext_synccopy(4999988, p);
                                                 p = 4999988;
                                                 { pc_sm677 = 1; continue 'sm677; }
                                             }
@@ -24164,11 +24176,13 @@ impl Tex {
                     if shippingpage {
                         self.pdfoutcolorstackstartpage();
                     }
+                    self.ext_syncbeginship(shippingpage);
                     if (self.mem[p].hh_b0() == 1) {
                         self.pdfvlistout();
                     } else {
                         self.pdfhlistout();
                     }
+                    self.ext_syncendship(shippingpage);
                     if shippingpage {
                         { let __v = (self.totalpages + 1); self.totalpages = __v; }
                     }
@@ -25502,6 +25516,7 @@ impl Tex {
         } else {
             { let __v = self.mem[self.mem[(k + 2)].hh_lh()].hh_rh(); self.avail = __v; }
             { let i755 = self.mem[(k + 2)].hh_lh(); let __v = 0; self.mem[i755].set_hh_rh(__v); }
+            self.ext_synctag(self.mem[(k + 2)].hh_lh());
         }
         { let i756 = self.mem[(k + 2)].hh_lh(); let __v = self.mem[p].hh_b1(); self.mem[i756].set_hh_b1(__v); }
         { let i757 = self.mem[(k + 2)].hh_lh(); let __v = self.mem[p].hh_b0(); self.mem[i757].set_hh_b0(__v); }
@@ -25754,6 +25769,7 @@ impl Tex {
                                                 }
                                                 { let __v = self.mem[(p + 1)]; self.mem[4999988] = __v; }
                                                 { let __v = self.mem[p].hh_rh(); self.mem[4999988].set_hh_rh(__v); }
+                                                self.ext_synccopy(4999988, p);
                                                 p = 4999988;
                                                 { pc_sm761 = 1; continue 'sm761; }
                                             }
@@ -29035,6 +29051,7 @@ impl Tex {
                                                         } else {
                                                             { let __v = self.mem[cp].hh_rh(); self.avail = __v; }
                                                             self.mem[cp].set_hh_rh(0);
+                                                            self.ext_synctag(cp);
                                                         }
                                                         if (lp != 0) {
                                                             { let __v = self.mem[lp].hh_b1(); self.mem[cp].set_hh_b1(__v); }
@@ -35059,6 +35076,7 @@ impl Tex {
                                                 6 => {
                                                     { let __v = self.mem[(p + 1)]; self.mem[4999988] = __v; }
                                                     { let __v = self.mem[p].hh_rh(); self.mem[4999988].set_hh_rh(__v); }
+                                                    self.ext_synccopy(4999988, p);
                                                     p = 4999988;
                                                     { pc_sm1087 = 1; continue 'sm1087; }
                                                 }
@@ -40314,6 +40332,7 @@ impl Tex {
                     } else {
                         { let __v = self.mem[self.ligstack].hh_rh(); self.avail = __v; }
                         { let i1372 = self.ligstack; let __v = 0; self.mem[i1372].set_hh_rh(__v); }
+                        self.ext_synctag(self.ligstack);
                     }
                     { let i1373 = self.ligstack; let __v = self.mainf; self.mem[i1373].set_hh_b0(__v); }
                     { let __v = (self.curchr + 0); self.curl = __v; }
@@ -40525,6 +40544,7 @@ impl Tex {
                     } else {
                         { let __v = self.mem[self.ligstack].hh_rh(); self.avail = __v; }
                         { let i1390 = self.ligstack; let __v = 0; self.mem[i1390].set_hh_rh(__v); }
+                        self.ext_synctag(self.ligstack);
                     }
                     { let i1391 = self.ligstack; let __v = self.mainf; self.mem[i1391].set_hh_b0(__v); }
                     { let __v = (self.curchr + 0); self.curr = __v; }

@@ -5,6 +5,7 @@ edition = "2021"
 
 [dependencies]
 chrono = "0.4"
+flate2 = "1"
 md-5 = "0.10"
 
 [profile.dev]

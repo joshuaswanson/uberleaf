@@ -8,6 +8,21 @@ pub struct ExtState {
     pub start_time: i64,
     pub map_files: Vec<String>,
     pub glyph_unicode: std::collections::BTreeMap<Vec<u8>, GlyphUnicode>,
+    pub page: crate::pdfstate::PageState,
+    pub obj_tree: std::collections::HashMap<(i32, i32), i32>,
+    pub job_id: Option<String>,
+    pub zip: ZipStream,
+}
+
+/// The deflate stream of the PDF stream being written. Streams never span a
+/// page boundary, where snapshots are taken, so a clone starts without one.
+#[derive(Default)]
+pub struct ZipStream(pub Option<(flate2::Compress, i32)>);
+
+impl Clone for ZipStream {
+    fn clone(&self) -> Self {
+        ZipStream(None)
+    }
 }
 
 pub const UNI_UNDEF: i32 = -1;
@@ -45,6 +60,11 @@ fn hex_upper(bytes: &[u8]) -> Vec<u8> {
 }
 
 impl Tex {
+    fn name_of_file(&self) -> String {
+        let bytes: Vec<u8> = (1..=self.namelength).map(|k| self.nameoffile[k]).collect();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
     fn tex_string(&self, s: i32) -> Vec<u8> {
         (self.strstart[s]..self.strstart[s + 1]).map(|k| self.strpool[k]).collect()
     }
@@ -84,11 +104,11 @@ impl Tex {
         self.rt_put(f);
     }
 
+    /// Like tex.web's `undump_int`: advance, then read.
     fn undump_int(&mut self) -> i32 {
         let f = self.fmtfile;
-        let v = self.rt_fbuf_word(f).int();
         self.rt_get(f);
-        v
+        self.rt_fbuf_word(f).int()
     }
 
     fn dump_bytes(&mut self, bytes: &[u8]) {
@@ -101,6 +121,33 @@ impl Tex {
     fn undump_bytes(&mut self) -> Vec<u8> {
         let len = self.undump_int();
         (0..len).map(|_| self.undump_int() as u8).collect()
+    }
+
+    /// Appends bytes to the PDF output buffer the way pdftex.web's `pdf_out` does.
+    fn pdf_out_bytes(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            if self.pdfosmode && self.pdfptr + 1 > self.pdfbufsize {
+                self.pdfosgetosbuf(1);
+            } else if !self.pdfosmode && self.pdfptr + 1 > self.pdfbufsize {
+                self.pdfflush();
+            }
+            self.pdfbuf[self.pdfptr] = b;
+            self.pdfptr += 1;
+        }
+    }
+
+    fn make_tex_string(&mut self, bytes: &[u8]) -> i32 {
+        self.pool_append(bytes);
+        self.makestring()
+    }
+
+    fn start_time_string(&mut self) -> String {
+        self.creation_date()
+    }
+
+    fn pdf_id(&mut self, digest: &[u8]) {
+        let id = String::from_utf8(hex_upper(digest)).unwrap();
+        self.pdf_out_bytes(format!("/ID [<{id}> <{id}>]").as_bytes());
     }
 
     fn creation_date(&mut self) -> String {
@@ -163,15 +210,17 @@ fn unescape_hex(input: &[u8]) -> Vec<u8> {
 #[allow(unused_variables)]
 impl Tex {
     pub fn ext_allocvffnts(&mut self) {
-        unimplemented!("allocvffnts")
+
     }
 
     pub fn ext_avlfindobj(&mut self, a0: i32, a1: i32, a2: i32) -> i32 {
-        unimplemented!("avlfindobj")
+        let key = if a2 > 0 { -a1 } else { a1 };
+        self.rt.ext.obj_tree.get(&(a0, key)).copied().unwrap_or(0)
     }
 
     pub fn ext_avlputobj(&mut self, a0: i32, a1: i32) {
-        unimplemented!("avlputobj")
+        let int0 = self.objtab[a0].int0;
+        self.rt.ext.obj_tree.entry((a1, int0)).or_insert(a0);
     }
 
     pub fn ext_checkimageb(&mut self, a0: i32) -> bool {
@@ -187,35 +236,50 @@ impl Tex {
     }
 
     pub fn ext_checkpdfrestore(&mut self, a0: i32, a1: i32) {
-        unimplemented!("checkpdfrestore")
+        if let Some(warning) = self.rt.ext.page.restore(a0, a1) {
+            self.pdftex_warn(&warning);
+        }
     }
 
     pub fn ext_checkpdfsave(&mut self, a0: i32, a1: i32) {
-        unimplemented!("checkpdfsave")
+        self.rt.ext.page.save(a0, a1);
     }
 
     pub fn ext_colorstackcurrent(&mut self, a0: i32) -> i32 {
-        unimplemented!("colorstackcurrent")
+        let result = self.rt.ext.page.color_current(a0);
+        self.pool_append(&result.output.unwrap_or_default());
+        result.literal_mode
     }
 
     pub fn ext_colorstackpop(&mut self, a0: i32) -> i32 {
-        unimplemented!("colorstackpop")
+        match self.rt.ext.page.color_pop(a0) {
+            Ok(result) => {
+                self.pool_append(&result.output.unwrap_or_default());
+                result.literal_mode
+            }
+            Err((literal_mode, kind)) => {
+                self.pdftex_warn(&format!("pop empty color {kind} stack {a0}"));
+                literal_mode
+            }
+        }
     }
 
     pub fn ext_colorstackpush(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("colorstackpush")
+        let color = self.tex_string(a1);
+        self.rt.ext.page.color_push(a0, &color)
     }
 
     pub fn ext_colorstackset(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("colorstackset")
+        let color = self.tex_string(a1);
+        self.rt.ext.page.color_set(a0, &color)
     }
 
     pub fn ext_colorstackskippagestart(&mut self, a0: i32) -> i32 {
-        unimplemented!("colorstackskippagestart")
+        self.rt.ext.page.color_skip_page_start(a0)
     }
 
     pub fn ext_colorstackused(&mut self) -> i32 {
-        unimplemented!("colorstackused")
+        self.rt.ext.page.color_stacks_used()
     }
 
     pub fn ext_deftounicode(&mut self, a0: i32, a1: i32) {
@@ -311,7 +375,8 @@ impl Tex {
     }
 
     pub fn ext_garbagewarning(&mut self) {
-        unimplemented!("garbagewarning")
+        self.pdftex_warn("dangling objects discarded, no output file produced.");
+        self.ext_removepdffile();
     }
 
     pub fn ext_getcreationdate(&mut self) {
@@ -320,7 +385,8 @@ impl Tex {
     }
 
     pub fn ext_getefcode(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("getefcode")
+        let base = self.pdffontefbase[a0];
+        if base == 0 { 1000 } else { self.pdfmem[base + a1] }
     }
 
     pub fn ext_getfiledump(&mut self, a0: i32, a1: i32, a2: i32) {
@@ -357,27 +423,31 @@ impl Tex {
     }
 
     pub fn ext_getknaccode(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("getknaccode")
+        let base = self.pdffontknacbase[a0];
+        if base == 0 { 0 } else { self.pdfmem[base + a1] }
     }
 
     pub fn ext_getknbccode(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("getknbccode")
+        let base = self.pdffontknbcbase[a0];
+        if base == 0 { 0 } else { self.pdfmem[base + a1] }
     }
 
     pub fn ext_getknbscode(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("getknbscode")
+        let base = self.pdffontknbsbase[a0];
+        if base == 0 { 0 } else { self.pdfmem[base + a1] }
     }
 
     pub fn ext_getllx(&mut self) -> i32 {
-        unimplemented!("getllx")
+        self.rt.ext.page.rect.0
     }
 
     pub fn ext_getlly(&mut self) -> i32 {
-        unimplemented!("getlly")
+        self.rt.ext.page.rect.1
     }
 
     pub fn ext_getlpcode(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("getlpcode")
+        let base = self.pdffontlpbase[a0];
+        if base == 0 { 0 } else { self.pdfmem[base + a1] }
     }
 
     pub fn ext_getmatch(&mut self, a0: i32) {
@@ -402,27 +472,39 @@ impl Tex {
     }
 
     pub fn ext_getresnameprefix(&mut self) -> i32 {
-        unimplemented!("getresnameprefix")
+        const NAME_CHARS: &[u8] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
+        let mut crc = flate2::Crc::new();
+        crc.update(self.rt.ext.job_id.as_deref().unwrap_or("").as_bytes());
+        let mut value = crc.sum() as u64;
+        let mut prefix = Vec::new();
+        for _ in 0..6 {
+            prefix.push(NAME_CHARS[(value % NAME_CHARS.len() as u64) as usize]);
+            value /= NAME_CHARS.len() as u64;
+        }
+        self.make_tex_string(&prefix)
     }
 
     pub fn ext_getrpcode(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("getrpcode")
+        let base = self.pdffontrpbase[a0];
+        if base == 0 { 0 } else { self.pdfmem[base + a1] }
     }
 
     pub fn ext_getshbscode(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("getshbscode")
+        let base = self.pdffontshbsbase[a0];
+        if base == 0 { 0 } else { self.pdfmem[base + a1] }
     }
 
     pub fn ext_getstbscode(&mut self, a0: i32, a1: i32) -> i32 {
-        unimplemented!("getstbscode")
+        let base = self.pdffontstbsbase[a0];
+        if base == 0 { 0 } else { self.pdfmem[base + a1] }
     }
 
     pub fn ext_geturx(&mut self) -> i32 {
-        unimplemented!("geturx")
+        self.rt.ext.page.rect.2
     }
 
     pub fn ext_getury(&mut self) -> i32 {
-        unimplemented!("getury")
+        self.rt.ext.page.rect.3
     }
 
     pub fn ext_hasfmentry(&mut self, a0: i32) -> bool {
@@ -487,7 +569,7 @@ impl Tex {
     }
 
     pub fn ext_libpdffinish(&mut self) {
-        unimplemented!("libpdffinish")
+
     }
 
     pub fn ext_matchstrings(&mut self, a0: i32, a1: i32, a2: i32, a3: bool) {
@@ -495,19 +577,20 @@ impl Tex {
     }
 
     pub fn ext_matrixrecalculate(&mut self, a0: i32) {
-        unimplemented!("matrixrecalculate")
+        self.rt.ext.page.recalculate(a0);
     }
 
     pub fn ext_matrixtransformrect(&mut self, a0: i32, a1: i32, a2: i32, a3: i32) {
-        unimplemented!("matrixtransformrect")
+        self.rt.ext.page.transform_rect(a0, a1, a2, a3);
     }
 
     pub fn ext_matrixused(&mut self) -> bool {
-        unimplemented!("matrixused")
+        self.rt.ext.page.matrix_used()
     }
 
     pub fn ext_newcolorstack(&mut self, a0: i32, a1: i32, a2: bool) -> i32 {
-        unimplemented!("newcolorstack")
+        let init = self.tex_string(a0);
+        self.rt.ext.page.new_color_stack(&init, a1, a2)
     }
 
     pub fn ext_newvfpacket(&mut self, a0: i32) -> i32 {
@@ -519,11 +602,11 @@ impl Tex {
     }
 
     pub fn ext_pdfassert(&mut self, a0: bool) {
-        unimplemented!("pdfassert")
+        assert!(a0, "pdfTeX internal assertion failed");
     }
 
     pub fn ext_pdfcharmarked(&mut self, a0: i32, a1: i32) -> bool {
-        unimplemented!("pdfcharmarked")
+        self.pdfcharused[a0][a1 / 8] & (1 << (a1 % 8)) != 0
     }
 
     pub fn ext_pdfinitmapfile(&mut self, a0: &[u8]) {
@@ -545,19 +628,23 @@ impl Tex {
     }
 
     pub fn ext_pdfmarkchar(&mut self, a0: i32, a1: i32) {
-        unimplemented!("pdfmarkchar")
+        self.pdfcharused[a0][a1 / 8] |= 1 << (a1 % 8);
     }
 
     pub fn ext_pdfsetmatrix(&mut self, a0: i32, a1: i32, a2: i32) -> i32 {
-        unimplemented!("pdfsetmatrix")
+        let spec: Vec<u8> = (a0..self.poolptr).map(|k| self.strpool[k]).collect();
+        self.rt.ext.page.set_matrix(&spec, a1, a2) as i32
     }
 
     pub fn ext_pdfshipoutbegin(&mut self, a0: bool) {
-        unimplemented!("pdfshipoutbegin")
+        self.rt.ext.page.shipout_begin(a0);
     }
 
     pub fn ext_pdfshipoutend(&mut self, a0: bool) {
-        unimplemented!("pdfshipoutend")
+        let unmatched = self.rt.ext.page.unmatched_saves();
+        if unmatched > 0 {
+            panic!("pdfTeX error: {unmatched} unmatched \\pdfsave after {} shipout", if a0 { "page" } else { "form" });
+        }
     }
 
     pub fn ext_poppacketstate(&mut self) {
@@ -565,19 +652,32 @@ impl Tex {
     }
 
     pub fn ext_printcreationdate(&mut self) {
-        unimplemented!("printcreationdate")
+        let date = self.start_time_string();
+        self.pdf_out_bytes(format!("/CreationDate ({date})\n").as_bytes());
     }
 
     pub fn ext_printid(&mut self, a0: i32) {
-        unimplemented!("printid")
+        let mut hasher = Md5::new();
+        hasher.update(self.start_time_string().as_bytes());
+        hasher.update(self.tex_string(a0));
+        let digest = hasher.finalize();
+        self.pdf_id(&digest);
     }
 
     pub fn ext_printidalt(&mut self, a0: i32) {
-        unimplemented!("printidalt")
+        let s = self.tokenstostring(a0);
+        let text = self.tex_string(s);
+        self.flushstr(self.lasttokensstring);
+        if text.is_empty() {
+            return;
+        }
+        let digest = Md5::digest(&text);
+        self.pdf_id(&digest);
     }
 
     pub fn ext_printmoddate(&mut self) {
-        unimplemented!("printmoddate")
+        let date = self.start_time_string();
+        self.pdf_out_bytes(format!("/ModDate ({date})\n").as_bytes());
     }
 
     pub fn ext_pushpacketstate(&mut self) {
@@ -591,7 +691,7 @@ impl Tex {
     pub fn ext_removepdffile(&mut self) {}
 
     pub fn ext_restrictedshell(&mut self) -> bool {
-        unimplemented!("restrictedshell")
+        false
     }
 
     pub fn ext_setimagegroupref(&mut self, a0: i32, a1: i32) {
@@ -599,11 +699,20 @@ impl Tex {
     }
 
     pub fn ext_setjobid(&mut self, a0: i32, a1: i32, a2: i32, a3: i32) {
-        unimplemented!("setjobid")
+        if self.rt.ext.job_id.is_some() {
+            return;
+        }
+        let name = String::from_utf8_lossy(&self.tex_string(self.jobname)).into_owned();
+        let format = String::from_utf8_lossy(&self.tex_string(self.formatident)).into_owned();
+        self.rt.ext.job_id = Some(format!(
+            "{a0:04}/{a1:02}/{a2:02} {:02}:{:02} {name} {format} This is pdfTeX, Version 3.141592653-2.6-1.40.29 (uberleaf)",
+            a3 / 60,
+            a3 % 60
+        ));
     }
 
     pub fn ext_shellenabledp(&mut self) -> bool {
-        unimplemented!("shellenabledp")
+        false
     }
 
     pub fn ext_startpacket(&mut self, a0: i32, a1: i32) {
@@ -615,7 +724,11 @@ impl Tex {
     }
 
     pub fn ext_texbopenin(&mut self, a0: i32) -> bool {
-        unimplemented!("texbopenin")
+        let name = self.name_of_file();
+        let data = self.rt.vfs.read_kind(&name, crate::texlive::SearchKind::Tex);
+        let found = data.is_some();
+        self.rt_reset_found(a0, name, data);
+        found
     }
 
     pub fn ext_undumpimagemeta(&mut self, a0: i32, a1: i32, a2: i32) {
@@ -642,7 +755,11 @@ impl Tex {
     }
 
     pub fn ext_vfbopenin(&mut self, a0: i32) -> bool {
-        unimplemented!("vfbopenin")
+        let name = self.name_of_file();
+        let data = self.rt.vfs.read_kind(&name, crate::texlive::SearchKind::Vf);
+        let found = data.is_some();
+        self.rt_reset_found(a0, name, data);
+        found
     }
 
     pub fn ext_writefontstuff(&mut self) {
@@ -654,15 +771,58 @@ impl Tex {
     }
 
     pub fn ext_writepdf(&mut self, a0: i32, a1: i32) {
-        unimplemented!("writepdf")
+        let bytes: Vec<u8> = (a0..=a1).map(|k| self.pdfbuf[k]).collect();
+        self.rt.output_bytes(self.pdffile).extend_from_slice(&bytes);
     }
 
     pub fn ext_writestreamlength(&mut self, a0: i32, a1: i32) {
-        unimplemented!("writestreamlength")
+        if self.fixedpdfdraftmode != 0 {
+            return;
+        }
+        let digits = a0.to_string();
+        let out = self.rt.output_bytes(self.pdffile);
+        let start = a1 as usize;
+        if out.len() < start + digits.len() {
+            out.resize(start + digits.len(), b' ');
+        }
+        out[start..start + digits.len()].copy_from_slice(digits.as_bytes());
     }
 
     pub fn ext_writezip(&mut self, a0: bool) {
-        unimplemented!("writezip")
+        use flate2::{Compress, Compression, FlushCompress, Status};
+        let level = self.getpdfcompresslevel();
+        if self.pdfstreamlength == 0 {
+            match &mut self.rt.ext.zip.0 {
+                Some((stream, old_level)) if *old_level == level => stream.reset(),
+                zip => *zip = Some((Compress::new(Compression::new(level as u32), true), level)),
+            }
+        }
+        let input: Vec<u8> = (0..self.pdfptr).map(|k| self.pdfbuf[k]).collect();
+        let (stream, _) = self.rt.ext.zip.0.as_mut().unwrap();
+        let flush = if a0 { FlushCompress::Finish } else { FlushCompress::None };
+        let mut output = Vec::with_capacity(input.len() / 2 + 64);
+        let mut consumed = 0;
+        loop {
+            if output.capacity() - output.len() < 4096 {
+                output.reserve(65536);
+            }
+            let before = stream.total_in();
+            let status = stream.compress_vec(&input[consumed..], &mut output, flush).expect("deflate failed");
+            consumed += (stream.total_in() - before) as usize;
+            if a0 && status == Status::StreamEnd {
+                break;
+            }
+            if !a0 && consumed == input.len() && output.capacity() > output.len() {
+                break;
+            }
+        }
+        let total_out = stream.total_out() as i32;
+        if let Some(&last) = output.last() {
+            self.pdflastbyte = last as i32;
+        }
+        self.pdfgone += output.len() as i32;
+        self.rt.output_bytes(self.pdffile).extend_from_slice(&output);
+        self.pdfstreamlength = total_out;
     }
 
 }

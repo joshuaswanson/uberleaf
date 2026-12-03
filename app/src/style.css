@@ -493,3 +493,14 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: 84px; }
 .editor .cm-jump-flash { background: rgba(232, 176, 60, 0.45); border-radius: 3px; box-shadow: 0 0 0 2px rgba(232, 176, 60, 0.45); animation: jump-flash 1.2s ease-out forwards; }
 @keyframes jump-flash { 0%, 40% { background: rgba(232, 176, 60, 0.55); } 100% { background: rgba(232, 176, 60, 0); box-shadow: 0 0 0 2px rgba(232, 176, 60, 0); } }
 @media (prefers-reduced-motion: reduce) { .editor .cm-jump-flash { animation: none; } }
+
+.page .sync-mark {
+  position: absolute;
+  z-index: 2;
+  pointer-events: none;
+  border-radius: 2px;
+  background: rgba(232, 176, 60, 0.45);
+  box-shadow: 0 0 0 3px rgba(232, 176, 60, 0.35);
+  animation: sync-mark 1.6s ease-out forwards;
+}
+@keyframes sync-mark { 0%, 45% { opacity: 1; } 100% { opacity: 0; } }

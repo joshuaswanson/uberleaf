@@ -10,6 +10,7 @@ import { initProjects, type Project } from "./projects";
 import { showFiles, type ProjectFile } from "./files";
 import { findBar } from "./findbar";
 import { findInSource, wordsAround } from "./sync";
+import { byteOfIndex, indexOfByte, revealInPdf, sourceAtClick, wordOnLine } from "./pdfsync";
 import { initPreview, resetPreview, showPdf } from "./preview";
 
 interface Header {
@@ -161,12 +162,24 @@ const flashField = StateField.define({
 
 const extensions = [
   flashField,
+  EditorView.domEventHandlers({
+    mousedown(event, view) {
+      if (!event.metaKey) return false;
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
+      if (pos === null) return false;
+      event.preventDefault();
+      view.dispatch({ selection: { anchor: pos } });
+      void revealCursor("jump", pos);
+      return true;
+    },
+  }),
   basicSetup,
   findBar,
   StreamLanguage.define(stex),
   syntaxHighlighting(latexHighlight),
   EditorView.lineWrapping,
   EditorView.updateListener.of((update) => {
+    if ((update.selectionSet || update.docChanged) && update.view.hasFocus) followCursor();
     if (update.docChanged) void edited(update.state.doc.toString());
   }),
 ];
@@ -241,6 +254,7 @@ async function typeset() {
     const { header, pdf } = decode(bytes);
     showProblems(header.errors);
     await showPdf(pdf, header.resumedAfter);
+    if (editor.hasFocus) followCursor();
     const pages = header.pages === 1 ? "1 page" : `${header.pages} pages`;
     setStatus(`${pages} in ${header.millis.toFixed(0)} ms`, header.errors.length ? "failed" : "");
   } catch (error) {
@@ -335,8 +349,47 @@ async function openScratch() {
 }
 
 /** Double-clicking a word in the PDF moves the editor to where that word is written. */
-function jumpToSource(event: MouseEvent) {
+/** The engine's name for the file in the editor: the root document is always typeset as main.tex. */
+function engineName(): string {
+  return project && project.current !== project.root ? project.current : "main.tex";
+}
+
+function editorPath(engineFile: string): string | null {
+  const name = engineFile.replace(/^\.\//, "");
+  if (!project) return name === "main.tex" ? "main.tex" : null;
+  if (name === "main.tex") return project.root;
+  return project.texts.has(name) ? name : null;
+}
+
+function sourceText(path: string): string {
+  return project && path !== project.current ? project.texts.get(path)! : editor.state.doc.toString();
+}
+
+function select(path: string, from: number, to: number) {
+  if (project && path !== project.current) showFile(path);
+  editor.dispatch({
+    selection: { anchor: from, head: to },
+    effects: [EditorView.scrollIntoView(from, { y: "center" }), flash.of({ from, to })],
+  });
+  editor.focus();
+  window.setTimeout(() => editor.dispatch({ effects: flash.of(null) }), 1200);
+}
+
+/** Double-clicking text in the PDF moves the editor to the source the engine typeset it from. */
+async function jumpToSource(event: MouseEvent) {
   const around = wordsAround(event.clientX, event.clientY);
+  const exact = await sourceAtClick(event).catch(() => null);
+  const path = exact && editorPath(exact.file);
+  if (exact && path !== null) {
+    const lines = sourceText(path).split("\n");
+    const lineIndex = Math.min(Math.max(exact.line, 1), lines.length) - 1;
+    const lineText = lines[lineIndex];
+    const lineStart = lines.slice(0, lineIndex).reduce((sum, l) => sum + l.length + 1, 0);
+    const column = exact.column === null ? 0 : indexOfByte(lineText, exact.column);
+    const word = wordOnLine(lineText, column, around ? around.context[around.clicked] : null);
+    select(path, lineStart + (word ? word.from : column), lineStart + (word ? word.to : column));
+    return;
+  }
   if (!around) return;
   const files = project ? project.texts : new Map([["main.tex", editor.state.doc.toString()]]);
   const spot = findInSource(files, around.context, around.clicked, project?.current ?? "main.tex");
@@ -344,16 +397,22 @@ function jumpToSource(event: MouseEvent) {
     setStatus("Couldn't find that text in the source", "failed");
     return;
   }
-  if (project && spot.path !== project.current) showFile(spot.path);
-  editor.dispatch({
-    selection: { anchor: spot.from, head: spot.to },
-    effects: [EditorView.scrollIntoView(spot.from, { y: "center" }), flash.of(spot)],
-  });
-  editor.focus();
-  window.setTimeout(() => editor.dispatch({ effects: flash.of(null) }), 1200);
+  select(spot.path, spot.from, spot.to);
 }
 
-desk.addEventListener("dblclick", jumpToSource);
+/** Shows the PDF location of the cursor, or of `pos`. */
+function revealCursor(mode: "jump" | "follow", pos = editor.state.selection.main.head) {
+  const line = editor.state.doc.lineAt(pos);
+  return revealInPdf(engineName(), line.number, byteOfIndex(line.text, pos - line.from), mode);
+}
+
+let followTimer = 0;
+function followCursor() {
+  window.clearTimeout(followTimer);
+  followTimer = window.setTimeout(() => void revealCursor("follow"), 350);
+}
+
+desk.addEventListener("dblclick", (event) => void jumpToSource(event));
 
 initPreview();
 initProjects({ openProject, openScratch: () => void openScratch() });

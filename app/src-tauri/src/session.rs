@@ -119,7 +119,7 @@ impl Session {
     fn fresh_engine(&self, source: &[u8]) -> Tex {
         let mut vfs = vfs(&self.texlive);
         vfs.files.insert("pdflatex.fmt".into(), self.format.clone());
-        for (name, bytes) in self.project.iter().chain(&self.carried) {
+        for (name, bytes) in self.carried.iter().chain(&self.project) {
             vfs.files.insert(name.clone(), bytes.clone());
         }
         vfs.files.insert(MAIN.into(), Arc::new(source.to_vec()));
@@ -181,7 +181,7 @@ impl Session {
             return Err(message);
         }
         let files = &engine.rt.vfs.files;
-        for (name, bytes) in files.iter().filter(|(name, _)| carries_over(name)) {
+        for (name, bytes) in files.iter().filter(|(name, _)| carries_over(name) && !self.project.contains_key(*name)) {
             self.carried.insert(name.clone(), bytes.clone());
         }
         let errors = files.get("main.log").map(|log| errors_in_log(log)).unwrap_or_default();
@@ -202,7 +202,7 @@ pub type Partial = Arc<dyn Fn(Output) + Send + Sync>;
 
 /// A newer edit abandons a run only while the preview is fresher than this, so continuous
 /// typing still shows a result at least this often.
-const STALE_AFTER: Duration = Duration::from_millis(800);
+const STALE_AFTER: Duration = Duration::from_millis(250);
 
 /// Runs shorter than this never show partial results; longer ones show them at most this often.
 const PARTIAL_AFTER: Duration = Duration::from_millis(200);
@@ -234,6 +234,20 @@ fn page_hook(start: Instant, shown: Instant, resumed_after: i32, cancelled: Canc
         }
         false
     })
+}
+
+#[cfg(test)]
+/// The PDF without its creation time, modification time and the ID derived from them,
+/// which differ between sessions.
+pub(crate) fn undated(pdf: &[u8]) -> Vec<u8> {
+    let mut out = pdf.to_vec();
+    for (key, close) in [(&b"/CreationDate (D:"[..], b')'), (&b"/ModDate (D:"[..], b')'), (&b"/ID ["[..], b']')] {
+        if let Some(at) = out.windows(key.len()).position(|w| w == key) {
+            let end = at + key.len() + out[at + key.len()..].iter().position(|&b| b == close).unwrap();
+            out[at + key.len()..end].fill(b'0');
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -276,19 +290,6 @@ mod tests {
         assert!(last.errors.is_empty());
     }
 
-    /// The PDF without its creation time, modification time and the ID derived from them,
-    /// which differ between sessions.
-    fn undated(pdf: &[u8]) -> Vec<u8> {
-        let mut out = pdf.to_vec();
-        for (key, close) in [(&b"/CreationDate (D:"[..], b')'), (&b"/ModDate (D:"[..], b')'), (&b"/ID ["[..], b']')] {
-            if let Some(at) = out.windows(key.len()).position(|w| w == key) {
-                let end = at + key.len() + out[at + key.len()..].iter().position(|&b| b == close).unwrap();
-                out[at + key.len()..end].fill(b'0');
-            }
-        }
-        out
-    }
-
     #[test]
     fn editing_an_input_file_resumes_before_it_and_matches_a_full_run() {
         let Some(texlive) = TexLive::discover().map(Arc::new) else { return };
@@ -313,5 +314,28 @@ mod tests {
         let full = fresh.typeset(main, never, quiet).unwrap();
         assert_eq!(resumed.pages, full.pages);
         assert!(undated(&resumed.pdf) == undated(&full.pdf), "the resumed PDF differs from a full run");
+    }
+
+    #[test]
+    fn edits_to_a_file_read_on_the_first_page_show_up() {
+        let Some(texlive) = TexLive::discover().map(Arc::new) else { return };
+        let texlive = Some(texlive);
+        let format = build_format(&texlive).unwrap();
+        let main = b"\\documentclass{article}\n\\begin{document}\n\\begin{abstract}\n\\input{sections/abstract}\n\\end{abstract}\nBody.\n\\end{document}\n".to_vec();
+        let abstract_text = |text: &str| Arc::new(text.as_bytes().to_vec());
+        let never: Cancelled = Arc::new(|| false);
+        let quiet: Partial = Arc::new(|_| {});
+
+        let mut session = Session::new(texlive.clone(), format.clone());
+        session.load(HashMap::from([("sections/abstract.tex".to_string(), abstract_text("First version."))]));
+        session.typeset(main.clone(), never.clone(), quiet.clone()).unwrap();
+        for version in ["Second version.", "Third version, longer than the others."] {
+            session.update_file("sections/abstract.tex", abstract_text(version));
+            let edited = session.typeset(main.clone(), never.clone(), quiet.clone()).unwrap();
+            let mut fresh = Session::new(texlive.clone(), format.clone());
+            fresh.load(HashMap::from([("sections/abstract.tex".to_string(), abstract_text(version))]));
+            let full = fresh.typeset(main.clone(), never.clone(), quiet.clone()).unwrap();
+            assert!(undated(&edited.pdf) == undated(&full.pdf), "the PDF still shows an older abstract after editing to {version:?}");
+        }
     }
 }

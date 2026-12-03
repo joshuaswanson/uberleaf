@@ -75,14 +75,14 @@ fn package_listener(app: tauri::AppHandle) -> uberleaf_tex::packages::FetchListe
     })
 }
 
-fn start_engine(app: tauri::AppHandle, cache: PathBuf, generation: Arc<AtomicU64>, last_pdf: export::LastPdf, sync_map: sync::SyncMap) -> mpsc::Sender<Job> {
+fn start_engine(listener: uberleaf_tex::packages::FetchListener, cache: PathBuf, generation: Arc<AtomicU64>, last_pdf: export::LastPdf, sync_map: sync::SyncMap) -> mpsc::Sender<Job> {
     let (sender, jobs) = mpsc::channel::<Job>();
     std::thread::Builder::new()
         .name("typesetter".into())
         .stack_size(256 << 20)
         .spawn(move || {
             let use_local = std::env::var_os("UBERLEAF_NO_LOCAL_TEXLIVE").is_none();
-            let texlive = Arc::new(TexLive::with_downloads(cache.clone(), use_local, package_listener(app)));
+            let texlive = Arc::new(TexLive::with_downloads(cache.clone(), use_local, listener));
             let mut session: Option<Session> = None;
             let mut project = overleaf::Files::new();
             while let Ok(first) = jobs.recv() {
@@ -217,7 +217,7 @@ fn main() {
             let generation = Arc::new(AtomicU64::new(0));
             let last_pdf = export::LastPdf::default();
             let sync_map = sync::SyncMap::default();
-            let jobs = start_engine(app.handle().clone(), cache, generation.clone(), last_pdf.clone(), sync_map.clone());
+            let jobs = start_engine(package_listener(app.handle().clone()), cache, generation.clone(), last_pdf.clone(), sync_map.clone());
             app.manage(Engine { jobs, generation });
             app.manage(last_pdf);
             app.manage(sync_map);
@@ -245,4 +245,64 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running uberleaf");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pdf_of(reply: Result<Vec<u8>, String>) -> Vec<u8> {
+        let bytes = reply.expect("typesetting failed");
+        let header = u32::from_le_bytes(bytes[..4].try_into().unwrap()) as usize;
+        bytes[4 + header..].to_vec()
+    }
+
+    /// Sends what the window sends while someone types in an included file: an update of
+    /// the file, then a typeset request, once per keystroke and faster than a run takes.
+    #[test]
+    fn typing_in_an_included_file_keeps_the_preview_current() {
+        if TexLive::discover().is_none() {
+            return;
+        }
+        let cache = std::env::temp_dir().join(format!("uberleaf-typing-{}", std::process::id()));
+        let generation = Arc::new(AtomicU64::new(0));
+        let jobs = start_engine(Arc::new(|_| {}), cache.clone(), generation.clone(), export::LastPdf::default(), sync::SyncMap::default());
+        let typeset = |source: &str| {
+            let (reply, result) = mpsc::channel();
+            let mine = generation.fetch_add(1, Ordering::Relaxed) + 1;
+            let pages = Channel::new(|_| Ok(()));
+            jobs.send(Job::Typeset { source: source.into(), generation: mine, pages, reply }).unwrap();
+            result
+        };
+        let paragraph = "Body text that fills the pages after the abstract. ".repeat(60);
+        let body: String = (0..6).map(|i| format!("\\section{{Part {i}}}\n{paragraph}\n")).collect();
+        let main = format!("\\documentclass[twocolumn]{{article}}\n\\begin{{document}}\n\\begin{{abstract}}\n\\input{{sections/abstract}}\n\\end{{abstract}}\n{body}\\end{{document}}\n");
+        let files = overleaf::Files::from([("sections/abstract.tex".to_string(), Arc::new(b"Covert channels.".to_vec()))]);
+        jobs.send(Job::Load(files.clone())).unwrap();
+        pdf_of(typeset(&main).recv().unwrap());
+
+        let typed = "Covert channels permit communication between co-resident processes through shared resources not intended for that purpose.";
+        let mut replies = Vec::new();
+        for end in "Covert channels.".len() - 1..=typed.len() {
+            let text = typed[..end].to_string();
+            jobs.send(Job::Update("sections/abstract.tex".into(), text.into_bytes())).unwrap();
+            replies.push(typeset(&main));
+            std::thread::sleep(std::time::Duration::from_millis(40));
+        }
+        let results: Vec<_> = replies.into_iter().map(|r| r.recv().unwrap()).collect();
+        let shown = results.iter().filter(|r| r.is_ok()).count();
+        let last = pdf_of(results.into_iter().last().unwrap());
+
+        let format = load_or_build_format(&cache, &Arc::new(TexLive::discover().unwrap())).unwrap();
+        let mut fresh = Session::new(TexLive::discover().map(Arc::new), format);
+        let mut final_files = files;
+        final_files.insert("sections/abstract.tex".into(), Arc::new(typed.as_bytes().to_vec()));
+        fresh.load(final_files);
+        let never: session::Cancelled = Arc::new(|| false);
+        let expected = fresh.typeset(main.into_bytes(), never, Arc::new(|_| {})).unwrap();
+        let _ = std::fs::remove_dir_all(&cache);
+
+        assert!(session::undated(&last) == session::undated(&expected.pdf), "the preview after typing does not show the typed abstract");
+        assert!(shown >= 8, "only {shown} previews came back while typing");
+    }
 }

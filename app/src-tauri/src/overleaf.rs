@@ -23,9 +23,12 @@ fn forget_cookies() {
 /// and keeps them in the Keychain as a ready-made Cookie header.
 fn capture_session(app: &AppHandle) -> Result<(), String> {
     let window = app.get_webview_window(LOGIN_WINDOW).ok_or("login window closed")?;
-    let cookies = window
-        .cookies_for_url(Url::parse(SITE).unwrap())
-        .map_err(|e| e.to_string())?;
+    let cookies: Vec<_> = window
+        .cookies()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|c| c.domain().is_some_and(|d| d.trim_start_matches('.').ends_with("overleaf.com")))
+        .collect();
     let header = cookies
         .iter()
         .map(|c| format!("{}={}", c.name(), c.value()))

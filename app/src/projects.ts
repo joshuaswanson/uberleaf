@@ -78,7 +78,8 @@ function showList(projects: Project[]) {
     name.textContent = project.name;
     const meta = document.createElement("span");
     meta.className = "project-meta";
-    meta.textContent = `${project.owner}, edited ${age(project.lastUpdated)}`;
+    const edited = `edited ${age(project.lastUpdated)}`;
+    meta.textContent = project.owner ? `${project.owner}, ${edited}` : edited[0].toUpperCase() + edited.slice(1);
     button.append(name, meta);
     button.addEventListener("click", () => {
       currentId = project.id;

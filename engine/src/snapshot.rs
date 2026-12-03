@@ -111,6 +111,11 @@ impl Snapshot {
         self.rest.rt.input_position(name)
     }
 
+    /// Whether the job had opened `name` for reading by this point.
+    pub fn has_opened(&self, name: &str) -> bool {
+        self.rest.rt.has_opened(name)
+    }
+
     pub fn range_lengths(&self) -> [(&'static str, usize); 8] {
         let r = &self.ranges;
         [

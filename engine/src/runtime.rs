@@ -297,8 +297,7 @@ impl Vfs {
         if let Some(bytes) = self.files.get(name) {
             return Some(bytes);
         }
-        let parts: Vec<&str> = name.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
-        self.files.get(&parts.join("/"))
+        self.files.get(&plain_path(name))
     }
 
     /// Finds a file the way `\\openin` does, with its modification time when on disk.
@@ -385,6 +384,7 @@ pub struct Runtime {
     pub terminal_output: Vec<u8>,
     pub echo_terminal: bool,
     pub ext: crate::pdftex_ext::ExtState,
+    opened: std::collections::HashSet<String>,
 }
 
 impl Runtime {
@@ -409,6 +409,11 @@ impl Runtime {
     }
 
     /// How far TeX has read into the open input file `name`.
+    /// Whether the job has opened `name` for reading at any point so far.
+    pub fn has_opened(&self, name: &str) -> bool {
+        self.opened.contains(&plain_path(name))
+    }
+
     pub fn input_position(&self, name: &str) -> Option<i64> {
         self.files.iter().find(|f| f.mode == Mode::Read && f.name == name).map(|f| f.pos)
     }
@@ -493,6 +498,9 @@ impl $engine {
     }
 
     fn rt_reset_with(&mut self, h: i32, name: String, terminal: bool, lazy: bool, data: Option<Vec<u8>>) {
+        if data.is_some() {
+            self.rt.opened.insert(plain_path(&name));
+        }
         let f = self.rt.file(h);
         f.name = name;
         f.terminal = terminal;
@@ -701,4 +709,9 @@ pub fn install_quiet_jump_hook() {
             }
         }));
     });
+}
+
+/// A project path as the editor keys it, from a name TeX asked for like `./figs//plot.png`.
+fn plain_path(name: &str) -> String {
+    name.split('/').filter(|p| !p.is_empty() && *p != ".").collect::<Vec<_>>().join("/")
 }

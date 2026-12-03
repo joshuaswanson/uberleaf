@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { EditorView, basicSetup } from "codemirror";
 import { EditorState, StateEffect, StateField } from "@codemirror/state";
-import { Decoration } from "@codemirror/view";
+import { Decoration, type ViewUpdate } from "@codemirror/view";
 import { HighlightStyle, StreamLanguage, syntaxHighlighting } from "@codemirror/language";
 import { tags } from "@lezer/highlight";
 import { stex } from "@codemirror/legacy-modes/mode/stex";
@@ -11,6 +11,8 @@ import { showFiles, type ProjectFile } from "./files";
 import { findBar } from "./findbar";
 import { findInSource, wordsAround } from "./sync";
 import { initPreview, resetPreview, showPdf } from "./preview";
+import { collab, collabExtensions, startCollab, type CollabHost } from "./collab";
+import { setHistoryProject } from "./history";
 
 interface Header {
   pages: number;
@@ -40,7 +42,7 @@ const crumbFile = document.getElementById("crumb-file")!;
 const scratchKey = "uberleaf:draft";
 let project: OpenProject | null = null;
 
-/** Edits to Overleaf projects, kept on this Mac until syncing exists, with the Overleaf text each began from. */
+/** Edits that haven't reached Overleaf yet, with the Overleaf text each began from. */
 interface SavedEdit {
   base: string;
   text: string;
@@ -167,8 +169,9 @@ const extensions = [
   syntaxHighlighting(latexHighlight),
   EditorView.lineWrapping,
   EditorView.updateListener.of((update) => {
-    if (update.docChanged) void edited(update.state.doc.toString());
+    if (update.docChanged) void edited(update.state.doc.toString(), update);
   }),
+  collabExtensions,
 ];
 
 const editor = new EditorView({
@@ -177,12 +180,25 @@ const editor = new EditorView({
   parent: document.getElementById("editor")!,
 });
 
-async function edited(text: string) {
+const collabHost: CollabHost = {
+  editor,
+  extensions,
+  project: () => project,
+  savedEdits,
+  storeEdits,
+  showFile: (path) => showFile(path),
+  refreshTree: () => refreshTree(),
+  requestTypeset: () => requestTypeset(),
+  setStatus: (text, kind) => setStatus(text, kind),
+  hideNotice: () => (notice.hidden = true),
+};
+
+async function edited(text: string, update: ViewUpdate) {
   if (!project) {
     localStorage.setItem(scratchKey, text);
   } else {
     project.texts.set(project.current, text);
-    saveEdit(project, project.current, text);
+    if (!collab()?.local(project.current, update)) saveEdit(project, project.current, text);
     if (project.current !== project.root) {
       await invoke("update_file", { path: project.current, text });
     }
@@ -268,12 +284,15 @@ function showFile(path: string) {
   editor.setState(project.states.get(path) ?? EditorState.create({ doc: project.texts.get(path) ?? "", extensions }));
   crumbFile.textContent = path;
   refreshTree();
+  collab()?.fileShown();
 }
 
 function refreshTree() {
   if (!project) return;
   const { id, name, files, root, current, edited } = project;
-  showFiles({ projectId: id, projectName: name, files, root, current, edited, select: showFile });
+  const live = collab();
+  const sync = live ? { folders: live.folders(), actions: live.actions } : {};
+  showFiles({ projectId: id, projectName: name, files, root, current, edited, select: showFile, ...sync });
 }
 
 function startDocument(name: string, file: string, source: string) {
@@ -319,6 +338,8 @@ async function openProject(chosen: Project): Promise<boolean> {
     startDocument(chosen.name, opened.root, texts.get(opened.root)!);
     refreshTree();
     if (changed.length > 0) warnAboutNewerVersions(project, changed);
+    startCollab(collabHost, project);
+    setHistoryProject(chosen.id, (path) => setStatus(`Restored ${path}`));
     return true;
   } catch (error) {
     setStatus(`Couldn't open ${chosen.name}: ${error}`, "failed");
@@ -329,6 +350,8 @@ async function openProject(chosen: Project): Promise<boolean> {
 async function openScratch() {
   await invoke("close_project");
   project = null;
+  startCollab(collabHost, null);
+  setHistoryProject(null);
   notice.hidden = true;
   showFiles(null);
   startDocument("Scratch", "main.tex", localStorage.getItem(scratchKey) ?? sample);

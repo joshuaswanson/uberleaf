@@ -56,7 +56,10 @@ function problemItem(problem: Problem, root: string, known: (path: string) => bo
   return item;
 }
 
-/** Lists errors, then warnings folded under a count, each opening its file at its line. */
+let warningsOpen = false;
+
+/** A strip of counts that unfolds into errors then warnings, each opening its file at its line; errors keep it unfolded. */
+
 export function renderProblems(
   container: HTMLElement,
   problems: Problem[],
@@ -66,22 +69,36 @@ export function renderProblems(
 ) {
   const errors = problems.filter((p) => p.severity === "error");
   const warnings = problems.filter((p) => p.severity === "warning");
-  const wasOpen = container.querySelector("details")?.open ?? false;
-  const items: HTMLElement[] = errors.map((p) => problemItem(p, root, known, open));
-  if (warnings.length > 0) {
-    const fold = document.createElement("li");
-    fold.className = "problem-fold";
-    const details = document.createElement("details");
-    details.open = wasOpen;
-    const summary = document.createElement("summary");
-    summary.textContent = warnings.length === 1 ? "1 warning" : `${warnings.length} warnings`;
-    const list = document.createElement("ul");
-    list.append(...warnings.slice(0, 200).map((p) => problemItem(p, root, known, open)));
-    details.append(summary, list);
-    fold.append(details);
-    items.push(fold);
+  container.hidden = problems.length === 0;
+  container.classList.toggle("has-errors", errors.length > 0);
+  if (problems.length === 0) {
+    container.replaceChildren();
+    return;
   }
-  container.replaceChildren(...items);
-  container.hidden = items.length === 0;
-  container.classList.toggle("only-warnings", errors.length === 0);
+  const expanded = errors.length > 0 || warningsOpen;
+  const head = document.createElement("button");
+  head.className = "problems-head";
+  head.setAttribute("aria-expanded", String(expanded));
+  const counts: string[] = [];
+  if (errors.length) counts.push(errors.length === 1 ? "1 error" : `${errors.length} errors`);
+  if (warnings.length) counts.push(warnings.length === 1 ? "1 warning" : `${warnings.length} warnings`);
+  const chevron = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  chevron.setAttribute("viewBox", "0 0 16 16");
+  chevron.setAttribute("aria-hidden", "true");
+  chevron.classList.add("problems-chevron");
+  chevron.innerHTML = '<path d="M6 4.5 9.5 8 6 11.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>';
+  const label = document.createElement("span");
+  label.textContent = counts.join(", ");
+  head.append(chevron, label);
+  const list = document.createElement("ul");
+  list.className = "problems-list";
+  list.hidden = !expanded;
+  list.append(...errors.map((p) => problemItem(p, root, known, open)), ...warnings.slice(0, 200).map((p) => problemItem(p, root, known, open)));
+  head.addEventListener("click", () => {
+    const next = list.hidden;
+    list.hidden = !next;
+    head.setAttribute("aria-expanded", String(next));
+    if (errors.length === 0) warningsOpen = next;
+  });
+  container.replaceChildren(head, list);
 }

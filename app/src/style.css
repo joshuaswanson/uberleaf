@@ -288,32 +288,45 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 
 .problems {
   flex: none;
-  margin: 14px 18px 0;
-  padding: 10px 14px;
-  max-height: 38%;
-  overflow-y: auto;
-  list-style: none;
-  background: #fff;
-  border-radius: 10px;
-  box-shadow: 0 0 0 1px rgba(180, 35, 24, 0.18), 0 6px 18px rgba(26, 29, 36, 0.06);
+  display: flex;
+  flex-direction: column;
+  max-height: 40%;
+  background: var(--paper);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
 }
-
-.problems.only-warnings { box-shadow: 0 0 0 1px rgba(196, 138, 28, 0.22), 0 6px 18px rgba(26, 29, 36, 0.06); }
 .problems[hidden] { display: none; }
-.problems li + li { margin-top: 4px; }
-.problems ul { list-style: none; margin: 6px 0 0; padding: 0; }
+
+.problems-head {
+  all: unset;
+  box-sizing: border-box;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  color: #8a6212;
+  font-weight: 500;
+  cursor: default;
+}
+.problems.has-errors .problems-head { color: var(--problem); }
+.problems-head:hover { background: rgba(26, 29, 36, 0.03); }
+.problems-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.problems-chevron { width: 14px; height: 14px; transition: transform 150ms ease; }
+.problems-head[aria-expanded="true"] .problems-chevron { transform: rotate(90deg); }
+
+.problems-list { list-style: none; margin: 0; padding: 0 8px 8px; overflow-y: auto; }
+.problems-list[hidden] { display: none; }
 
 .problem { line-height: 1.45; }
-.problem button { all: unset; display: flex; gap: 10px; width: 100%; cursor: pointer; border-radius: 6px; }
-.problem button:hover .problem-message { text-decoration: underline; }
-.problem button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.problem-message { flex: 1; min-width: 0; }
+.problem > button, .problem:not(:has(button)) { all: unset; box-sizing: border-box; display: flex; gap: 12px; width: 100%; padding: 4px 6px 4px 26px; border-radius: 6px; cursor: default; }
+.problem > button:hover { background: rgba(26, 29, 36, 0.05); }
+.problem > button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.problem-message { flex: 1; min-width: 0; color: var(--ink); }
 .problem.is-error .problem-message { color: var(--problem); }
-.problem.is-warning .problem-message { color: #7a560f; }
 .problem-where { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-
-.problem-fold summary { cursor: pointer; color: #7a560f; font-weight: 500; list-style-position: inside; }
-.problem-fold summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+@media (prefers-reduced-motion: reduce) { .problems-chevron { transition: none; } }
 
 
 .tree-level { list-style: none; margin: 0; padding: 0; }

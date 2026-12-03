@@ -81,7 +81,9 @@
 [data-theme="dark"] .editor .cm-tooltip { background: #22252b; border-color: #333841; color: var(--ink); }
 
 [data-theme="dark"] .page { box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.5), 0 2px 4px rgba(0, 0, 0, 0.3), 0 14px 36px rgba(0, 0, 0, 0.5); }
-[data-theme="dark"] .problems { background: #1d2025; box-shadow: 0 0 0 1px rgba(242, 120, 107, 0.3), 0 6px 18px rgba(0, 0, 0, 0.4); }
+[data-theme="dark"] .problems-head { color: #e0a548; }
+[data-theme="dark"] .problems.has-errors .problems-head { color: var(--problem); }
+[data-theme="dark"] .problems-head:hover, [data-theme="dark"] .problem > button:hover { background: rgba(255, 255, 255, 0.05); }
 
 [data-theme="dark"] .tree-icon { color: #7b8390; }
 [data-theme="dark"] .tree-folder-row .tree-icon { color: #8a9a92; }

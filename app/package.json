@@ -6,21 +6,27 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test": "esbuild tests/latex.test.ts --bundle --platform=node --log-level=error --outfile=node_modules/.cache/latex.test.js && node node_modules/.cache/latex.test.js"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
+    "@types/nspell": "^2.1.6",
     "typescript": "^5.9.3",
     "vite": "^6.4.6"
   },
   "dependencies": {
+    "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/language": "^6.13.1",
     "@codemirror/legacy-modes": "^6.5.5",
+    "@codemirror/lint": "^6.9.8",
     "@codemirror/state": "^6.7.6",
     "@codemirror/view": "^6.44.2",
     "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.13.0",
     "codemirror": "^6.0.2",
+    "dictionary-en": "^4.0.0",
+    "nspell": "^2.1.5",
     "pdfjs-dist": "^4.10.38"
   }
 }

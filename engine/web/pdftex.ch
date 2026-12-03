@@ -134,6 +134,33 @@ if font_max>font_base+256 then bad:=16;
 @y
 if font_max>font_base+9000 then bad:=16;
 @z
+@x
+link(p):=null; {provide an oft-desired initialization of the new node}
+@y
+link(p):=null; {provide an oft-desired initialization of the new node}
+sync_tag(p);
+@z
+@x
+  else  begin avail:=link(#); link(#):=null;
+@y
+  else  begin avail:=link(#); link(#):=null; sync_tag(#);
+@z
+@x
+found: link(r):=null; {this node is now nonempty}
+@y
+found: link(r):=null; {this node is now nonempty}
+sync_tag(r);
+@z
+@x
+while words>0 do
+  begin decr(words); mem[r+words]:=mem[p+words];
+  end
+@y
+while words>0 do
+  begin decr(words); mem[r+words]:=mem[p+words];
+  end;
+sync_copy(r,p)
+@z
 
 The primitive table and up to 9000 font identifiers get their own eqtb
 regions, laid out as in TeX Live.
@@ -283,6 +310,11 @@ done: end_name; name_in_progress:=false;
 warning_index:=save_warning_index;
 end;
 @z
+@x
+done: name:=a_make_name_string(cur_file);
+@y
+done: sync_file_opened; name:=a_make_name_string(cur_file);
+@z
 
 @x
 @d char_info(#)==font_info[char_base[#]+char_info_end
@@ -290,6 +322,28 @@ end;
 @d char_info(#)==font_info[char_base[#]+char_info_end
 @d orig_char_info_end(#)==#].qqqq
 @d orig_char_info(#)==font_info[char_base[#]+orig_char_info_end
+@z
+@x
+  if is_valid_char(c) then
+      output_one_char(c)
+  else
+      char_warning(f, c);
+@y
+  if is_valid_char(c) then
+      begin sync_glyph(p,cur_h,cur_v,char_width(f)(char_info(f)(c)),f);
+      output_one_char(c);
+      end
+  else
+      char_warning(f, c);
+@z
+@x
+@<Initialize variables as |pdf_ship_out| begins@>;
+if type(p)=vlist_node then pdf_vlist_out@+else pdf_hlist_out;
+@y
+@<Initialize variables as |pdf_ship_out| begins@>;
+sync_begin_ship(shipping_page);
+if type(p)=vlist_node then pdf_vlist_out@+else pdf_hlist_out;
+sync_end_ship(shipping_page);
 @z
 
 PK bitmap fonts are not supported, so kpathsea needs no program setup.
@@ -302,6 +356,12 @@ end else
     kpse_init_prog('PDFTEX', fixed_pk_resolution, nil, nil);
 kpse_set_program_enabled (kpse_pk_format, 1, kpse_src_compile);
 @y
+@z
+@x
+begin mem[lig_trick]:=mem[lig_char(p)]; link(lig_trick):=link(p);
+@y
+begin mem[lig_trick]:=mem[lig_char(p)]; link(lig_trick):=link(p);
+sync_copy(lig_trick,p);
 @z
 
 The top of the main loop, right after a page is shipped out, is where the

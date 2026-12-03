@@ -33,6 +33,9 @@ async function renderPage(doc: pdfjs.PDFDocumentProxy, number: number): Promise<
   container.style.height = `${viewport.height}px`;
   container.style.setProperty("--scale-factor", String(scale));
   container.setAttribute("aria-label", `Page ${number}`);
+  container.dataset.page = String(number);
+  container.dataset.width = String(base.width);
+  container.dataset.height = String(base.height);
 
   const canvas = document.createElement("canvas");
   const pixels = page.getViewport({ scale: scale * ratio });

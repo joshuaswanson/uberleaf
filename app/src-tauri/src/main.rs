@@ -2,6 +2,7 @@
 
 mod overleaf;
 mod session;
+mod sync;
 
 use std::path::PathBuf;
 use std::sync::mpsc;
@@ -50,7 +51,7 @@ fn encode(output: &session::Output) -> Vec<u8> {
     bytes
 }
 
-fn start_engine(cache: PathBuf) -> mpsc::Sender<Job> {
+fn start_engine(cache: PathBuf, sync_map: sync::SyncMap) -> mpsc::Sender<Job> {
     let (sender, jobs) = mpsc::channel::<Job>();
     std::thread::Builder::new()
         .name("typesetter".into())
@@ -97,7 +98,10 @@ fn start_engine(cache: PathBuf) -> mpsc::Sender<Job> {
                         }
                     }
                 }
-                let result = session.as_mut().unwrap().typeset(source.into_bytes()).map(|o| encode(&o));
+                let result = session.as_mut().unwrap().typeset(source.into_bytes()).map(|o| {
+                    sync_map.replace(o.sync.clone());
+                    encode(&o)
+                });
                 let _ = reply.send(result);
             }
         })
@@ -165,10 +169,14 @@ fn main() {
     tauri::Builder::default()
         .setup(|app| {
             let cache = app.path().app_cache_dir()?;
-            app.manage(Engine(start_engine(cache)));
+            let sync_map = sync::SyncMap::default();
+            app.manage(Engine(start_engine(cache, sync_map.clone())));
+            app.manage(sync_map);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            sync::sync_to_source,
+            sync::sync_to_pdf,
             typeset,
             open_project,
             close_project,

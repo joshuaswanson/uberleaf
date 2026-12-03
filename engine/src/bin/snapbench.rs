@@ -16,6 +16,13 @@ fn engine(workdir: &Path, pool: &[u8], texlive: &Option<Arc<TexLive>>, input: &s
     Tex::new(Runtime::new(vfs, input.as_bytes()))
 }
 
+fn source_map(tex: &Tex) -> Vec<Vec<(String, u32, u32, u32, i32, i32, i32)>> {
+    let index = tex.sync_index();
+    let name = |file: u32| index.files[file as usize - 1].clone();
+    let pages = index.pages.iter();
+    pages.map(|runs| runs.iter().map(|r| (name(r.file), r.line, r.first_column, r.last_column, r.left, r.right, r.baseline)).collect()).collect()
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let workdir = PathBuf::from(&args[1]);
@@ -34,6 +41,7 @@ fn main() {
     tex.run();
     let full = start.elapsed();
     let reference = std::fs::read(&pdf).unwrap();
+    let reference_map = source_map(&tex);
     let snapshots = std::mem::take(&mut *sink.lock().unwrap());
     eprintln!("full run with {} snapshots: {full:?}", snapshots.len());
 
@@ -60,10 +68,11 @@ fn main() {
     tex.resume();
     let resumed = std::fs::read(&pdf).unwrap();
     eprintln!(
-        "resume after page {}: restore {restore:?}, rest of job {:?}, identical pdf: {}",
+        "resume after page {}: restore {restore:?}, rest of job {:?}, identical pdf: {}, identical source map: {}",
         middle.pages,
         start.elapsed(),
-        resumed == reference
+        resumed == reference,
+        source_map(&tex) == reference_map
     );
 
     let edit_at = source.len() * 3 / 4;
@@ -76,6 +85,7 @@ fn main() {
     fresh.run();
     let fresh_time = start.elapsed();
     let expected = std::fs::read(&pdf).unwrap();
+    let expected_map = source_map(&fresh);
 
     let start = Instant::now();
     let usable = snapshots
@@ -96,8 +106,9 @@ fn main() {
     let got = std::fs::read(&pdf).unwrap();
     std::fs::write(workdir.join(&source_name), &source).unwrap();
     eprintln!(
-        "edit at byte {edit_at}: full rerun {fresh_time:?}, from page {} snapshot {incremental:?}, identical pdf: {}",
+        "edit at byte {edit_at}: full rerun {fresh_time:?}, from page {} snapshot {incremental:?}, identical pdf: {}, identical source map: {}",
         usable.pages,
-        got == expected
+        got == expected,
+        source_map(&tex) == expected_map
     );
 }

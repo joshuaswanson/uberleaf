@@ -4,6 +4,7 @@ pub mod pdfstate;
 pub mod pdftex_ext;
 pub mod runtime;
 pub mod snapshot;
+pub mod synctex;
 pub mod t1subset;
 pub mod tex;
 pub mod texlive;

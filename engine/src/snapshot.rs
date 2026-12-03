@@ -75,6 +75,8 @@ struct Ranges {
     savestack: Chunks<MemoryWord>,
     buffer: Chunks<u8>,
     trie: Chunks<TwoHalves>,
+    sync_low: Chunks<u64>,
+    sync_high: Chunks<u64>,
 }
 
 struct Big {
@@ -91,6 +93,7 @@ struct Big {
     trier: PArr<i32>,
     triehash: PArr<i32>,
     trietaken: PArr<bool>,
+    sync: PArr<u64>,
 }
 
 /// Where the engine puts the snapshots it takes after each shipped page.
@@ -123,6 +126,11 @@ impl Snapshot {
     }
 }
 
+/// Tags only exist once the first node was allocated, so an empty array has no live range.
+fn sync_end(tags: &PArr<u64>, end: i32) -> i32 {
+    if tags.v.is_empty() { 0 } else { end }
+}
+
 impl Tex {
     fn take_big(&mut self) -> Big {
         Big {
@@ -139,6 +147,7 @@ impl Tex {
             trier: take(&mut self.trier),
             triehash: take(&mut self.triehash),
             trietaken: take(&mut self.trietaken),
+            sync: take(&mut self.rt.ext.sync.tags),
         }
     }
 
@@ -156,6 +165,7 @@ impl Tex {
         self.trier = big.trier;
         self.triehash = big.triehash;
         self.trietaken = big.trietaken;
+        self.rt.ext.sync.tags = big.sync;
     }
 
     /// Saves the state, sharing unchanged chunks with `previous`. The trie
@@ -176,6 +186,8 @@ impl Tex {
             savestack: Chunks::capture(&self.savestack, 0, (self.maxsavestack + 7).min(SAVESIZE + 1), p.map(|p| &p.savestack)),
             buffer: Chunks::capture(&self.buffer, 0, buffer_end, p.map(|p| &p.buffer)),
             trie: Chunks::capture(&self.trie, 0, self.triemax + 1, p.map(|p| &p.trie)),
+            sync_low: Chunks::capture(&self.rt.ext.sync.tags, 0, sync_end(&self.rt.ext.sync.tags, self.lomemmax + 1), p.map(|p| &p.sync_low)),
+            sync_high: Chunks::capture(&self.rt.ext.sync.tags, sync_end(&self.rt.ext.sync.tags, self.himemmin), sync_end(&self.rt.ext.sync.tags, self.memend + 1), p.map(|p| &p.sync_high)),
         };
         Snapshot { pages: self.totalpages, rest, ranges }
     }
@@ -193,6 +205,13 @@ impl Tex {
         r.savestack.restore(&mut self.savestack);
         r.buffer.restore(&mut self.buffer);
         r.trie.restore(&mut self.trie);
+        if !r.sync_low.chunks.is_empty() || !r.sync_high.chunks.is_empty() {
+            if self.rt.ext.sync.tags.v.is_empty() {
+                self.rt.ext.sync.tags = PArr::new(0, crate::pdftex::MEMMAX, 0);
+            }
+            r.sync_low.restore(&mut self.rt.ext.sync.tags);
+            r.sync_high.restore(&mut self.rt.ext.sync.tags);
+        }
     }
 
     /// Continues typesetting from a restored snapshot to the end of the job.

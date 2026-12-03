@@ -542,13 +542,16 @@ impl Tex {
             }
             let tfm = String::from_utf8_lossy(&self.tex_string(self.fontname[f])).into_owned();
             let fonts = &mut self.rt.ext.fonts;
-            self.pdffontmap[f] = match fonts.maps.by_tfm.get(&tfm) {
-                Some(fm) => {
-                    fonts.maps.in_use.insert(tfm);
+            self.pdffontmap[f] = match (fonts.entry_numbers.get(&tfm), fonts.maps.by_tfm.get(&tfm)) {
+                (Some(&number), _) => number,
+                (None, Some(fm)) => {
                     fonts.map_entries.push(fm.clone());
-                    fonts.map_entries.len() as i32
+                    let number = fonts.map_entries.len() as i32;
+                    fonts.entry_numbers.insert(tfm.clone(), number);
+                    fonts.maps.in_use.insert(tfm);
+                    number
                 }
-                None => NO_ENTRY,
+                (None, None) => NO_ENTRY,
             };
         }
         self.pdffontmap[f] != NO_ENTRY
@@ -1178,6 +1181,9 @@ pub struct FontState {
     pub maps: FontMaps,
     pub output: FontOutput,
     map_entries: Vec<Arc<FmEntry>>,
+    /// pdfTeX shares one font object between fonts whose map entries are identical, so every
+    /// font with the same TFM name must get the same entry number.
+    entry_numbers: HashMap<String, i32>,
 }
 
 #[cfg(test)]

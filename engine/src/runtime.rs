@@ -61,6 +61,12 @@ pub struct FourQuarters {
     pub b3: i32,
 }
 
+impl<T: Clone + Default> Default for DArr<T> {
+    fn default() -> Self {
+        DArr::new(T::default())
+    }
+}
+
 /// A web2c-style dynamically allocated array: indexed from 0, grows when
 /// written past its end, and reads as the fill value beyond it.
 #[derive(Clone)]
@@ -227,6 +233,20 @@ impl Vfs {
         on_disk(texlive.find(name, SearchKind::Tex)?.to_path_buf())
     }
 
+    /// Finds a file by bare name in the editor buffers, the search directories
+    /// and then the TeX Live subtrees for `kind`.
+    pub fn read_kind(&self, name: &str, kind: SearchKind) -> Option<Vec<u8>> {
+        if let Some(bytes) = self.files.get(name) {
+            return Some(bytes.clone());
+        }
+        for dir in &self.search_dirs {
+            if let Ok(bytes) = std::fs::read(dir.join(name)) {
+                return Some(bytes);
+            }
+        }
+        self.texlive.as_ref()?.read(name, kind)
+    }
+
     fn read(&self, name: &str) -> Option<Vec<u8>> {
         let (area, base) = match name.find(':') {
             Some(i) => (&name[..=i], &name[i + 1..]),
@@ -297,6 +317,11 @@ impl Runtime {
         (self.files.len() - 1) as i32
     }
 
+    /// The bytes written so far to an output file, for writers that seek back.
+    pub fn output_bytes(&mut self, h: i32) -> &mut Vec<u8> {
+        &mut self.files[h as usize].out
+    }
+
     fn file(&mut self, h: i32) -> &mut PFile {
         &mut self.files[h as usize]
     }
@@ -353,6 +378,15 @@ impl $engine {
         } else {
             self.rt.vfs.read(&name)
         };
+        self.rt_reset_with(h, name, terminal, lazy, data);
+    }
+
+    /// Opens `h` for binary reading with contents found by the caller.
+    pub fn rt_reset_found(&mut self, h: i32, name: String, data: Option<Vec<u8>>) {
+        self.rt_reset_with(h, name, false, false, data);
+    }
+
+    fn rt_reset_with(&mut self, h: i32, name: String, terminal: bool, lazy: bool, data: Option<Vec<u8>>) {
         let f = self.rt.file(h);
         f.name = name;
         f.terminal = terminal;

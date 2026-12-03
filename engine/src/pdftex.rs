@@ -670,6 +670,7 @@ pub struct Tex {
     pub hyphstart: i32,
     pub hyphindex: i32,
     pub discptr: PArr<i32>,
+    pub alias_owner_pdfbuf: i32,
 }
 
 impl Tex {
@@ -1247,6 +1248,7 @@ impl Tex {
             hyphstart: 0,
             hyphindex: 0,
             discptr: PArr::new(1, 3, 0),
+            alias_owner_pdfbuf: 0,
         };
         tex.termin = tex.rt.new_file(FileKind::Alpha);
         tex.termout = tex.rt.new_file(FileKind::Alpha);
@@ -1586,7 +1588,7 @@ impl Tex {
         self.pdfoscntr = 0;
         self.pdfbufsize = PDFOPBUFSIZE;
         self.pdfosbufsize = INFPDFOSBUFSIZE;
-        self.pdfbuf.clone_from(&self.pdfopbuf);
+        self.alias_pdfbuf(0);
         self.pdfseekwritelength = false;
         self.zipwritestate = 0;
         self.pdfversionwritten = false;
@@ -4237,7 +4239,7 @@ impl Tex {
                 }
             }
             { let n = self.pdfosbufsize; self.pdfosbuf.ensure_len(n + 1); }
-            self.pdfbuf.clone_from(&self.pdfosbuf);
+            self.alias_pdfbuf(1);
             { let __v = self.pdfosbufsize; self.pdfbufsize = __v; }
         }
     }
@@ -4688,7 +4690,7 @@ impl Tex {
             if !(self.pdfosmode) {
                 { let __v = self.pdfptr; self.pdfopptr = __v; }
                 { let __v = self.pdfosptr; self.pdfptr = __v; }
-                self.pdfbuf.clone_from(&self.pdfosbuf);
+                self.alias_pdfbuf(1);
                 { let __v = self.pdfosbufsize; self.pdfbufsize = __v; }
                 self.pdfosmode = true;
             }
@@ -4696,7 +4698,7 @@ impl Tex {
             if self.pdfosmode {
                 { let __v = self.pdfptr; self.pdfosptr = __v; }
                 { let __v = self.pdfopptr; self.pdfptr = __v; }
-                self.pdfbuf.clone_from(&self.pdfopbuf);
+                self.alias_pdfbuf(0);
                 self.pdfbufsize = PDFOPBUFSIZE;
                 self.pdfosmode = false;
             }
@@ -43564,6 +43566,21 @@ impl Tex {
             9999 => 3,
             _ => panic!("unknown program label"),
         }
+    }
+
+    fn alias_pdfbuf(&mut self, target: i32) {
+        let mut cur = std::mem::take(&mut self.pdfbuf);
+        match self.alias_owner_pdfbuf {
+            0 => { cur.ensure_len(self.pdfopbuf.v.len() as i32); self.pdfopbuf = cur; }
+            1 => { cur.ensure_len(self.pdfosbuf.v.len() as i32); self.pdfosbuf = cur; }
+            _ => {}
+        }
+        self.pdfbuf = match target {
+            0 => std::mem::take(&mut self.pdfopbuf),
+            1 => std::mem::take(&mut self.pdfosbuf),
+            _ => unreachable!(),
+        };
+        self.alias_owner_pdfbuf = target;
     }
 
 }

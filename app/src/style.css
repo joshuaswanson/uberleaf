@@ -263,8 +263,10 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 .editor .cm-cursor { border-left: 2px solid var(--accent); }
 .editor .cm-matchingBracket { background: rgba(45, 122, 87, 0.14); outline: none; }
 
+.preview { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--desk); }
+
 .desk {
-  background: var(--desk);
+  flex: 1;
   overflow-y: auto;
   min-height: 0;
   padding: 28px 28px 64px;
@@ -284,9 +286,11 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 .page .textLayer ::selection { background: rgba(45, 122, 87, 0.28); }
 
 .problems {
-  margin: 0 auto 20px;
+  flex: none;
+  margin: 14px 18px 0;
   padding: 10px 14px;
-  max-width: 46rem;
+  max-height: 38%;
+  overflow-y: auto;
   list-style: none;
   background: #fff;
   border-radius: 10px;
@@ -294,6 +298,7 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-i
 }
 
 .problems.only-warnings { box-shadow: 0 0 0 1px rgba(196, 138, 28, 0.22), 0 6px 18px rgba(26, 29, 36, 0.06); }
+.problems[hidden] { display: none; }
 .problems li + li { margin-top: 4px; }
 .problems ul { list-style: none; margin: 6px 0 0; padding: 0; }
 

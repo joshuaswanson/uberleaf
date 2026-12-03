@@ -81,10 +81,12 @@
       <div class="notice" id="notice" role="alert" hidden></div>
       <main class="workspace">
         <section class="editor" id="editor" aria-label="LaTeX source"></section>
-        <section class="desk" id="desk" aria-label="Preview">
+        <div class="preview">
           <ol class="problems" id="problems" hidden></ol>
-          <div class="pages" id="pages"></div>
-        </section>
+          <section class="desk" id="desk" aria-label="Preview">
+            <div class="pages" id="pages"></div>
+          </section>
+        </div>
       </main>
     </div>
     <div class="word-popover" id="word-popover" role="dialog" aria-label="Word count" hidden></div>

@@ -11,7 +11,7 @@ fn keychain() -> keyring::Entry {
     keyring::Entry::new("app.uberleaf", "overleaf-session").expect("keychain entry name is valid")
 }
 
-fn stored_cookies() -> Option<String> {
+pub(crate) fn stored_cookies() -> Option<String> {
     keychain().get_password().ok()
 }
 
@@ -71,6 +71,7 @@ pub async fn overleaf_login(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn overleaf_logout() {
     forget_cookies();
+    *SESSION.lock().unwrap() = None;
 }
 
 #[derive(Serialize)]
@@ -125,7 +126,7 @@ fn parse_projects(html: &str) -> Result<Vec<Project>, String> {
         .collect())
 }
 
-fn client() -> Result<reqwest::Client, String> {
+pub(crate) fn client() -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .user_agent(concat!("uberleaf/", env!("CARGO_PKG_VERSION")))
@@ -203,7 +204,127 @@ pub async fn download_project(id: &str) -> Result<Download, String> {
 /// Lists the account's projects, or fails with "logged-out" when there is no usable session.
 #[tauri::command]
 pub async fn overleaf_projects() -> Result<Vec<Project>, String> {
-    parse_projects(&get("/project").await?.text().await.map_err(|e| e.to_string())?)
+    let page = get("/project").await?.text().await.map_err(|e| e.to_string())?;
+    remember_session_details(&page);
+    parse_projects(&page)
+}
+
+#[derive(Clone, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionDetails {
+    csrf_token: String,
+    user_id: String,
+}
+
+static SESSION: std::sync::Mutex<Option<SessionDetails>> = std::sync::Mutex::new(None);
+
+fn remember_session_details(page: &str) -> Option<SessionDetails> {
+    let details = SessionDetails {
+        csrf_token: unescape_html(meta_content(page, "ol-csrfToken")?),
+        user_id: unescape_html(meta_content(page, "ol-user_id").unwrap_or_default()),
+    };
+    *SESSION.lock().unwrap() = Some(details.clone());
+    Some(details)
+}
+
+/// The CSRF token Overleaf expects on every change, and the signed-in user's id.
+async fn session_details() -> Result<SessionDetails, String> {
+    if let Some(details) = SESSION.lock().unwrap().clone() {
+        return Ok(details);
+    }
+    let page = get("/project").await?.text().await.map_err(|e| e.to_string())?;
+    remember_session_details(&page).ok_or_else(|| "Overleaf's page has no CSRF token".into())
+}
+
+#[tauri::command]
+pub async fn overleaf_session() -> Result<SessionDetails, String> {
+    session_details().await
+}
+
+/// Only project-scoped endpoints, so the page can't reach account settings through this.
+fn allowed_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("/project/") else { return false };
+    let id = rest.split(['/', '?']).next().unwrap_or("");
+    id.len() == 24 && id.chars().all(|c| c.is_ascii_hexdigit()) && !path.contains("..") && !path.contains("//")
+}
+
+async fn send(request: reqwest::RequestBuilder) -> Result<reqwest::Response, String> {
+    let cookies = stored_cookies().ok_or("logged-out")?;
+    let details = session_details().await?;
+    let response = request
+        .header(reqwest::header::COOKIE, cookies)
+        .header("X-Csrf-Token", details.csrf_token)
+        .header(reqwest::header::ORIGIN, SITE)
+        .header(reqwest::header::ACCEPT, "application/json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if response.status().is_redirection() {
+        return Err("logged-out".into());
+    }
+    if !response.status().is_success() {
+        let status = response.status();
+        let body = response.text().await.unwrap_or_default();
+        let message = serde_json::from_str::<serde_json::Value>(&body)
+            .ok()
+            .and_then(|v| v["message"].as_str().or(v["error"].as_str()).map(str::to_string))
+            .unwrap_or_else(|| format!("Overleaf answered {status}"));
+        return Err(message);
+    }
+    Ok(response)
+}
+
+/// Calls one of a project's JSON endpoints (file tree changes, history) with the session and CSRF token.
+#[tauri::command]
+pub async fn overleaf_request(
+    method: String,
+    path: String,
+    body: Option<serde_json::Value>,
+) -> Result<serde_json::Value, String> {
+    if !allowed_path(&path) {
+        return Err("that Overleaf address isn't allowed".into());
+    }
+    let client = client()?;
+    let url = format!("{SITE}{path}");
+    let request = match method.as_str() {
+        "GET" => client.get(url),
+        "POST" => client.post(url).json(&body.unwrap_or_else(|| serde_json::json!({}))),
+        "DELETE" => client.delete(url),
+        _ => return Err("unsupported method".into()),
+    };
+    let text = send(request).await?.text().await.map_err(|e| e.to_string())?;
+    Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
+}
+
+/// Uploads a file into a project folder, as Overleaf's own uploader does.
+#[tauri::command]
+pub async fn overleaf_upload(
+    project_id: String,
+    folder_id: String,
+    name: String,
+    data: Vec<u8>,
+) -> Result<serde_json::Value, String> {
+    let path = format!("/project/{project_id}/upload");
+    if !allowed_path(&path) || !folder_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("not an Overleaf project".into());
+    }
+    let part = reqwest::multipart::Part::bytes(data).file_name(name.clone());
+    let form = reqwest::multipart::Form::new()
+        .text("name", name)
+        .text("type", "application/octet-stream")
+        .part("qqfile", part);
+    let request = client()?.post(format!("{SITE}{path}?folder_id={folder_id}")).multipart(form);
+    let text = send(request).await?.text().await.map_err(|e| e.to_string())?;
+    Ok(serde_json::from_str(&text).unwrap_or(serde_json::Value::Null))
+}
+
+/// Downloads a binary project file, such as a figure a collaborator just added.
+pub async fn fetch_file(project_id: &str, file_id: &str) -> Result<Vec<u8>, String> {
+    let path = format!("/project/{project_id}/file/{file_id}");
+    if !allowed_path(&path) || !file_id.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Err("not an Overleaf file".into());
+    }
+    Ok(get(&path).await?.bytes().await.map_err(|e| e.to_string())?.to_vec())
 }
 
 #[cfg(test)]
@@ -217,6 +338,24 @@ mod tests {
         assert_eq!(projects.len(), 1);
         assert_eq!(projects[0].name, "Thesis & notes");
         assert_eq!(projects[0].owner, "Ada L");
+    }
+
+    #[test]
+    fn only_project_paths_are_allowed() {
+        assert!(allowed_path("/project/6b0f4c3f67f49ac558f2c147/updates?min_count=10"));
+        assert!(allowed_path("/project/6b0f4c3f67f49ac558f2c147/doc/6b0f4c3f67f49ac558f2c148/rename"));
+        assert!(allowed_path("/project/6b0f4c3f67f49ac558f2c147?x=1"));
+        assert!(!allowed_path("/user/settings"));
+        assert!(!allowed_path("/project/6b0f4c3f67f49ac558f2c147/../../user/delete"));
+        assert!(!allowed_path("/project/abc/updates"));
+    }
+
+    #[test]
+    fn reads_the_csrf_token_and_user() {
+        let page = r#"<meta name="ol-csrfToken" content="tok&amp;en"><meta name="ol-user_id" content="u1">"#;
+        let details = remember_session_details(page).unwrap();
+        assert_eq!(details.csrf_token, "tok&en");
+        assert_eq!(details.user_id, "u1");
     }
 
     #[test]

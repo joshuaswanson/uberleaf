@@ -26,6 +26,23 @@ impl<T: Clone> PArr<T> {
     }
 }
 
+impl<T> Default for PArr<T> {
+    fn default() -> Self {
+        PArr { lo: 0, v: Vec::new() }
+    }
+}
+
+impl<T: Clone> PArr<T> {
+    /// The elements with Pascal indices `from..to`.
+    pub fn slice(&self, from: i32, to: i32) -> &[T] {
+        &self.v[(from - self.lo) as usize..(to - self.lo) as usize]
+    }
+
+    pub fn slice_mut(&mut self, from: i32, to: i32) -> &mut [T] {
+        &mut self.v[(from - self.lo) as usize..(to - self.lo) as usize]
+    }
+}
+
 impl PArr<u8> {
     pub fn to_bytes(&self) -> Vec<u8> {
         self.v.clone()
@@ -184,15 +201,76 @@ enum Mode {
     Write,
 }
 
+/// An output file's bytes. Full blocks are shared between clones of the
+/// engine, so snapshots don't copy everything written so far.
+#[derive(Clone, Default)]
+pub struct OutBuf {
+    blocks: Vec<Arc<Vec<u8>>>,
+    tail: Vec<u8>,
+}
+
+const OUT_BLOCK: usize = 1 << 16;
+
+impl OutBuf {
+    pub fn len(&self) -> usize {
+        self.blocks.len() * OUT_BLOCK + self.tail.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    pub fn extend_from_slice(&mut self, mut bytes: &[u8]) {
+        while !bytes.is_empty() {
+            let n = (OUT_BLOCK - self.tail.len()).min(bytes.len());
+            self.tail.extend_from_slice(&bytes[..n]);
+            bytes = &bytes[n..];
+            if self.tail.len() == OUT_BLOCK {
+                self.blocks.push(Arc::new(std::mem::take(&mut self.tail)));
+            }
+        }
+    }
+
+    pub fn push(&mut self, b: u8) {
+        self.extend_from_slice(&[b]);
+    }
+
+    pub fn clear(&mut self) {
+        self.blocks.clear();
+        self.tail.clear();
+    }
+
+    /// Overwrites already written bytes, as a writer that seeks back does.
+    pub fn overwrite(&mut self, offset: usize, bytes: &[u8]) {
+        for (i, &b) in bytes.iter().enumerate() {
+            let at = offset + i;
+            let (block, within) = (at / OUT_BLOCK, at % OUT_BLOCK);
+            match self.blocks.get_mut(block) {
+                Some(full) => Arc::make_mut(full)[within] = b,
+                None => self.tail[within] = b,
+            }
+        }
+    }
+
+    pub fn into_vec(self) -> Vec<u8> {
+        let mut v = Vec::with_capacity(self.len());
+        for block in &self.blocks {
+            v.extend_from_slice(block);
+        }
+        v.extend_from_slice(&self.tail);
+        v
+    }
+}
+
 #[derive(Clone)]
 struct PFile {
     kind: FileKind,
     mode: Mode,
     name: String,
     terminal: bool,
-    data: Vec<u8>,
+    data: Arc<Vec<u8>>,
     pos: i64,
-    out: Vec<u8>,
+    out: OutBuf,
     word_buf: MemoryWord,
     byte_buf: i32,
     open_failed: bool,
@@ -202,7 +280,7 @@ struct PFile {
 /// so typesetting never needs to touch disk for them.
 #[derive(Clone, Default)]
 pub struct Vfs {
-    pub files: HashMap<String, Vec<u8>>,
+    pub files: HashMap<String, Arc<Vec<u8>>>,
     pub search_dirs: Vec<PathBuf>,
     pub area_dirs: HashMap<String, Vec<PathBuf>>,
     pub output_dir: Option<PathBuf>,
@@ -213,7 +291,7 @@ impl Vfs {
     /// Finds a file the way `\\openin` does, with its modification time when on disk.
     pub fn find_input(&self, name: &str) -> Option<(Vec<u8>, Option<std::time::SystemTime>)> {
         if let Some(bytes) = self.files.get(name) {
-            return Some((bytes.clone(), None));
+            return Some((bytes.to_vec(), None));
         }
         let on_disk = |path: PathBuf| {
             let bytes = std::fs::read(&path).ok()?;
@@ -237,7 +315,7 @@ impl Vfs {
     /// and then the TeX Live subtrees for `kind`.
     pub fn read_kind(&self, name: &str, kind: SearchKind) -> Option<Vec<u8>> {
         if let Some(bytes) = self.files.get(name) {
-            return Some(bytes.clone());
+            return Some(bytes.to_vec());
         }
         for dir in &self.search_dirs {
             if let Ok(bytes) = std::fs::read(dir.join(name)) {
@@ -255,7 +333,7 @@ impl Vfs {
         let candidates = [base.to_string(), base.to_lowercase()];
         for candidate in &candidates {
             if let Some(bytes) = self.files.get(candidate) {
-                return Some(bytes.clone());
+                return Some(bytes.to_vec());
             }
         }
         let dirs = self.area_dirs.get(area).unwrap_or(&self.search_dirs);
@@ -282,7 +360,7 @@ impl Vfs {
         if let Some(dir) = &self.output_dir {
             let _ = std::fs::write(dir.join(name), &bytes);
         }
-        self.files.insert(name.to_string(), bytes);
+        self.files.insert(name.to_string(), Arc::new(bytes));
     }
 }
 
@@ -307,9 +385,9 @@ impl Runtime {
             mode: Mode::Closed,
             name: String::new(),
             terminal: false,
-            data: Vec::new(),
+            data: Arc::default(),
             pos: 0,
-            out: Vec::new(),
+            out: OutBuf::default(),
             word_buf: MemoryWord::default(),
             byte_buf: 0,
             open_failed: false,
@@ -317,8 +395,23 @@ impl Runtime {
         (self.files.len() - 1) as i32
     }
 
+    /// How far TeX has read into the open input file `name`.
+    pub fn input_position(&self, name: &str) -> Option<i64> {
+        self.files.iter().find(|f| f.mode == Mode::Read && f.name == name).map(|f| f.pos)
+    }
+
+    /// Replaces the contents of `name`, including any open handle on it. Text
+    /// TeX has already read is assumed unchanged.
+    pub fn replace_input(&mut self, name: &str, data: Vec<u8>) {
+        let data = Arc::new(data);
+        for f in self.files.iter_mut().filter(|f| f.mode == Mode::Read && f.name == name) {
+            f.data = data.clone();
+        }
+        self.vfs.files.insert(name.to_string(), data);
+    }
+
     /// The bytes written so far to an output file, for writers that seek back.
-    pub fn output_bytes(&mut self, h: i32) -> &mut Vec<u8> {
+    pub fn output_bytes(&mut self, h: i32) -> &mut OutBuf {
         &mut self.files[h as usize].out
     }
 
@@ -350,7 +443,7 @@ impl Runtime {
         }
     }
 
-    fn flush_terminal(&mut self) {
+    pub fn flush_terminal(&mut self) {
         if self.echo_terminal {
             use std::io::Write;
             let mut out = std::io::stdout();
@@ -393,14 +486,14 @@ impl $engine {
         f.out.clear();
         match data {
             Some(data) => {
-                f.data = data;
+                f.data = Arc::new(data);
                 f.mode = Mode::Read;
                 f.open_failed = false;
                 f.pos = if lazy { -1 } else { 0 };
                 Runtime::load_buffer(f);
             }
             None => {
-                f.data.clear();
+                f.data = Arc::default();
                 f.mode = Mode::Closed;
                 f.open_failed = true;
             }
@@ -425,9 +518,10 @@ impl $engine {
         let f = self.rt.file(h);
         let was_writing = f.mode == Mode::Write && !f.terminal;
         f.mode = Mode::Closed;
+        f.data = Arc::default();
         if was_writing {
             let name = f.name.clone();
-            let bytes = std::mem::take(&mut f.out);
+            let bytes = std::mem::take(&mut f.out).into_vec();
             self.rt.vfs.write(&name, bytes);
         }
     }

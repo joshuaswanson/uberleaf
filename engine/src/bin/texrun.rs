@@ -21,7 +21,7 @@ fn main() {
     let mut vfs = Vfs::default();
     vfs.search_dirs = vec![workdir.clone()];
     vfs.output_dir = Some(workdir);
-    vfs.files.insert("TEX.POOL".into(), pool);
+    vfs.files.insert("TEX.POOL".into(), Arc::new(pool));
     if args[1] == "pdftex" {
         vfs.texlive = TexLive::discover().map(Arc::new);
     }

@@ -61,7 +61,7 @@ enum UpdateMode {
 pub struct FontMaps {
     pending: Option<(String, UpdateMode)>,
     loaded: bool,
-    by_tfm: HashMap<String, Arc<FmEntry>>,
+    by_tfm: Arc<HashMap<String, Arc<FmEntry>>>,
     in_use: HashSet<String>,
 }
 
@@ -390,12 +390,12 @@ impl FontMaps {
                         ));
                         return;
                     }
-                    self.by_tfm.remove(&fm.tfm_name);
+                    Arc::make_mut(&mut self.by_tfm).remove(&fm.tfm_name);
                 }
             }
         }
         if mode != UpdateMode::Delete {
-            self.by_tfm.insert(fm.tfm_name.clone(), Arc::new(fm));
+            Arc::make_mut(&mut self.by_tfm).insert(fm.tfm_name.clone(), Arc::new(fm));
         }
     }
 }
@@ -467,7 +467,7 @@ impl Tex {
     fn find_font_file(&self, name: &str, kind: SearchKind) -> Option<(String, Vec<u8>)> {
         let vfs = &self.rt.vfs;
         if let Some(bytes) = vfs.files.get(name) {
-            return Some((name.to_string(), bytes.clone()));
+            return Some((name.to_string(), bytes.to_vec()));
         }
         for dir in &vfs.search_dirs {
             let path = dir.join(name);

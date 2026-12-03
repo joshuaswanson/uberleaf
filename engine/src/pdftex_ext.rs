@@ -17,6 +17,7 @@ pub struct ExtState {
     pub packet_stack: Vec<((usize, usize, usize), i32)>,
     pub last_match: Option<(Vec<u8>, Vec<Option<(usize, usize)>>)>,
     pub snapshots: Option<crate::snapshot::SnapshotSink>,
+    pub images: crate::images::ImageState,
 }
 
 /// The deflate stream of the PDF stream being written, with its level and
@@ -344,7 +345,7 @@ impl Tex {
     }
 
     pub fn ext_deleteimage(&mut self, a0: i32) {
-        unimplemented!("deleteimage")
+        self.delete_image(a0)
     }
 
     pub fn ext_dopdffont(&mut self, a0: i32, a1: i32) {
@@ -369,11 +370,11 @@ impl Tex {
     }
 
     pub fn ext_epdforigx(&mut self, a0: i32) -> i32 {
-        unimplemented!("epdforigx")
+        self.image_orig_x(a0)
     }
 
     pub fn ext_epdforigy(&mut self, a0: i32) -> i32 {
-        unimplemented!("epdforigy")
+        self.image_orig_y(a0)
     }
 
     pub fn ext_escapehex(&mut self, a0: i32) {
@@ -445,7 +446,7 @@ impl Tex {
     }
 
     pub fn ext_getimagegroupref(&mut self, a0: i32) -> i32 {
-        unimplemented!("getimagegroupref")
+        self.image_group_ref(a0)
     }
 
     pub fn ext_getknaccode(&mut self, a0: i32, a1: i32) -> i32 {
@@ -549,31 +550,31 @@ impl Tex {
     }
 
     pub fn ext_imagecolordepth(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagecolordepth")
+        self.image_color_depth(a0)
     }
 
     pub fn ext_imageheight(&mut self, a0: i32) -> i32 {
-        unimplemented!("imageheight")
+        self.image_height(a0)
     }
 
     pub fn ext_imagepages(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagepages")
+        self.image_pages(a0)
     }
 
     pub fn ext_imagerotate(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagerotate")
+        self.image_rotate(a0)
     }
 
     pub fn ext_imagewidth(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagewidth")
+        self.image_width(a0)
     }
 
     pub fn ext_imagexres(&mut self, a0: i32) -> i32 {
-        unimplemented!("imagexres")
+        self.image_x_res(a0)
     }
 
     pub fn ext_imageyres(&mut self, a0: i32) -> i32 {
-        unimplemented!("imageyres")
+        self.image_y_res(a0)
     }
 
     pub fn ext_initstarttime(&mut self) {
@@ -607,11 +608,11 @@ impl Tex {
     }
 
     pub fn ext_ispdfimage(&mut self, a0: i32) -> bool {
-        unimplemented!("ispdfimage")
+        self.is_pdf_image(a0)
     }
 
     pub fn ext_ispngimage(&mut self, a0: i32) -> bool {
-        unimplemented!("ispngimage")
+        self.is_png_image(a0)
     }
 
     pub fn ext_isscalable(&mut self, a0: i32) -> bool {
@@ -768,7 +769,7 @@ impl Tex {
     }
 
     pub fn ext_readimage(&mut self, a0: i32, a1: i32, a2: i32, a3: i32, a4: i32, a5: i32, a6: i32, a7: i32) -> i32 {
-        unimplemented!("readimage")
+        self.read_image(a0, a1, a3, a4, a5, a6, a7)
     }
 
     pub fn ext_removepdffile(&mut self) {}
@@ -778,7 +779,7 @@ impl Tex {
     }
 
     pub fn ext_setimagegroupref(&mut self, a0: i32, a1: i32) {
-        unimplemented!("setimagegroupref")
+        self.set_image_group_ref(a0, a1)
     }
 
     pub fn ext_setjobid(&mut self, a0: i32, a1: i32, a2: i32, a3: i32) {
@@ -840,7 +841,7 @@ impl Tex {
     }
 
     pub fn ext_updateimageprocset(&mut self, a0: i32) {
-        unimplemented!("updateimageprocset")
+        self.update_image_procset(a0)
     }
 
     pub fn ext_vfbopenin(&mut self, a0: i32) -> bool {
@@ -856,7 +857,7 @@ impl Tex {
     }
 
     pub fn ext_writeimage(&mut self, a0: i32) {
-        unimplemented!("writeimage")
+        self.write_image(a0)
     }
 
     pub fn ext_writepdf(&mut self, a0: i32, a1: i32) {

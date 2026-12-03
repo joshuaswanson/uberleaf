@@ -1,5 +1,6 @@
 import * as pdfjs from "pdfjs-dist";
 import pdfWorker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
+import "./textlayer.css";
 
 pdfjs.GlobalWorkerOptions.workerSrc = pdfWorker;
 
@@ -18,20 +19,33 @@ function pageWidth(): number {
   return Math.min(desk.clientWidth - 56, 900) * zoom;
 }
 
-async function renderPage(doc: pdfjs.PDFDocumentProxy, number: number): Promise<HTMLCanvasElement> {
+/** A page is its canvas plus pdf.js's transparent text layer, which makes the text selectable. */
+async function renderPage(doc: pdfjs.PDFDocumentProxy, number: number): Promise<HTMLElement> {
   const page = await doc.getPage(number);
   const base = page.getViewport({ scale: 1 });
+  const scale = pageWidth() / base.width;
   const ratio = window.devicePixelRatio || 1;
-  const viewport = page.getViewport({ scale: (pageWidth() / base.width) * ratio });
+  const viewport = page.getViewport({ scale });
+  const container = document.createElement("div");
+  container.className = "page";
+  container.style.width = `${viewport.width}px`;
+  container.style.height = `${viewport.height}px`;
+  container.style.setProperty("--scale-factor", String(scale));
+  container.setAttribute("aria-label", `Page ${number}`);
+
   const canvas = document.createElement("canvas");
-  canvas.className = "page";
-  canvas.width = Math.floor(viewport.width);
-  canvas.height = Math.floor(viewport.height);
-  canvas.style.width = `${viewport.width / ratio}px`;
-  canvas.style.height = `${viewport.height / ratio}px`;
-  canvas.setAttribute("aria-label", `Page ${number}`);
-  await page.render({ canvasContext: canvas.getContext("2d")!, viewport }).promise;
-  return canvas;
+  const pixels = page.getViewport({ scale: scale * ratio });
+  canvas.width = Math.floor(pixels.width);
+  canvas.height = Math.floor(pixels.height);
+  const text = document.createElement("div");
+  text.className = "textLayer";
+  container.append(canvas, text);
+
+  await Promise.all([
+    page.render({ canvasContext: canvas.getContext("2d")!, viewport: pixels }).promise,
+    new pdfjs.TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport }).render(),
+  ]);
+  return container;
 }
 
 async function render(pdf: Uint8Array, firstChanged: number) {
@@ -64,9 +78,10 @@ function setZoom(next: number, anchor = { x: desk.clientWidth / 2, y: desk.clien
   const contentX = desk.scrollLeft + anchor.x;
   const contentY = desk.scrollTop + anchor.y;
   zoom = next;
-  for (const canvas of pagesEl.querySelectorAll<HTMLCanvasElement>("canvas")) {
-    canvas.style.width = `${parseFloat(canvas.style.width) * factor}px`;
-    canvas.style.height = `${parseFloat(canvas.style.height) * factor}px`;
+  for (const page of pagesEl.querySelectorAll<HTMLElement>(".page")) {
+    page.style.width = `${parseFloat(page.style.width) * factor}px`;
+    page.style.height = `${parseFloat(page.style.height) * factor}px`;
+    page.style.setProperty("--scale-factor", String(parseFloat(page.style.getPropertyValue("--scale-factor")) * factor));
   }
   desk.scrollLeft = contentX * factor - anchor.x;
   desk.scrollTop = contentY * factor - anchor.y;

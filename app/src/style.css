@@ -14,6 +14,7 @@
   --problem-soft: #fdf1ef;
   --sidebar-width: 248px;
   --files-width: 224px;
+  --chrome-inset: 124px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif;
   font-size: 13px;
   color: var(--ink);
@@ -161,7 +162,7 @@ button { font: inherit; color: inherit; }
   transition: padding 180ms ease;
 }
 
-body:not(.with-sidebar) .files-head { padding-left: 84px; }
+body:not(.with-sidebar) .files-head { padding-left: var(--chrome-inset); }
 
 .files-title {
   margin: 0;
@@ -180,17 +181,17 @@ body:not(.with-sidebar) .files-head { padding-left: 84px; }
 
 .toolbar {
   display: grid;
-  grid-template-columns: auto 1fr auto;
+  grid-template-columns: 1fr auto;
   align-items: center;
   gap: 10px;
-  padding: 0 16px 0 12px;
+  padding: 0 16px 0 18px;
   border-bottom: 1px solid var(--line);
   background: var(--paper);
   user-select: none;
   transition: padding 180ms ease;
 }
 
-body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: 84px; }
+body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: var(--chrome-inset); }
 
 .icon-button {
   display: grid;
@@ -204,6 +205,16 @@ body:not(.with-sidebar):not(.with-files) .toolbar { padding-left: 84px; }
 }
 
 .icon-button:hover { background: rgba(26, 29, 36, 0.06); color: var(--ink); }
+
+.sidebar-toggle {
+  position: fixed;
+  top: 12px;
+  left: 82px;
+  z-index: 10;
+  -webkit-app-region: no-drag;
+}
+
+.sidebar-toggle[aria-pressed="false"] { color: var(--faint); }
 
 .crumbs { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; }
 .crumb-project { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

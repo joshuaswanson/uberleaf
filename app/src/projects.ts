@@ -132,6 +132,7 @@ function setSidebar(open: boolean) {
   document.body.classList.toggle("with-sidebar", open);
   toggle.setAttribute("aria-pressed", String(open));
   toggle.setAttribute("aria-label", open ? "Hide projects" : "Show projects");
+  toggle.title = `${open ? "Hide" : "Show"} projects (⌘\\)`;
   localStorage.setItem("uberleaf:sidebar", open ? "open" : "closed");
 }
 

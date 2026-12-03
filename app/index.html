@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>uberleaf</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <span class="file">main.tex</span>
+      <span class="status" id="status" aria-live="polite">Starting the typesetter</span>
+    </header>
+    <main class="workspace">
+      <section class="editor" id="editor" aria-label="LaTeX source"></section>
+      <section class="desk" id="desk" aria-label="Preview">
+        <ol class="problems" id="problems" hidden></ol>
+        <div class="pages" id="pages"></div>
+      </section>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

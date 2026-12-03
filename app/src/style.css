@@ -219,7 +219,7 @@ body:not(.with-sidebar) .toolbar { padding-left: 84px; }
   padding: 28px 28px 64px;
 }
 
-.pages { display: flex; flex-direction: column; align-items: center; gap: 22px; }
+.pages { display: flex; flex-direction: column; align-items: flex-start; gap: 22px; }
 
 .page {
   display: block;
@@ -283,3 +283,5 @@ body:not(.with-sidebar) .toolbar { padding-left: 84px; }
 
 .desk { overflow: auto; }
 .pages { width: max-content; min-width: 100%; }
+.pages > .page { margin-inline: auto; }
+.desk { overscroll-behavior: contain; }

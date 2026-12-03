@@ -91,9 +91,14 @@ export function initPreview() {
   desk.addEventListener(
     "wheel",
     (event) => {
-      if (!event.ctrlKey) return;
       event.preventDefault();
-      setZoom(zoom * Math.exp(-event.deltaY * 0.01), anchorOf(event));
+      if (event.ctrlKey) {
+        setZoom(zoom * Math.exp(-event.deltaY * 0.01), anchorOf(event));
+      } else {
+        // WebKit locks trackpad scrolling to one axis; applying both deltas allows diagonal panning.
+        const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? desk.clientHeight : 1;
+        desk.scrollBy(event.deltaX * unit, event.deltaY * unit);
+      }
     },
     { passive: false },
   );

@@ -32,6 +32,7 @@ import { initExport } from "./export";
 interface Header {
   pages: number;
   resumedAfter: number;
+  prints: string[];
   millis: number;
   errors: string[];
   problems?: Problem[];
@@ -294,14 +295,14 @@ async function requestTypeset() {
     if (!current()) return;
     const { header, pdf } = decode(bytes);
     setStatus(`${pageCount(header.pages)} so far…`, "busy");
-    void showPdf(pdf, header.resumedAfter, request, true);
+    void showPdf(pdf, header.prints, true);
   });
   try {
     const bytes = await invoke<ArrayBuffer>("typeset", { source: rootSource(), pages });
     if (!current()) return;
     const { header, pdf } = decode(bytes);
     showProblems(header);
-    await showPdf(pdf, header.resumedAfter, request);
+    await showPdf(pdf, header.prints);
     if (!current()) return;
     if (editor.hasFocus) followCursor();
     setStatus(`${pageCount(header.pages)} in ${header.millis.toFixed(0)} ms`, header.errors.length ? "failed" : "");

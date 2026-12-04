@@ -12,8 +12,7 @@ const MIN_ZOOM = 0.35;
 const MAX_ZOOM = 5;
 
 let zoom = 1;
-let latest: Uint8Array | null = null;
-let shownPages = 0;
+let latest: { pdf: Uint8Array; prints: string[] } | null = null;
 let rerender = 0;
 
 function pageWidth(): number {
@@ -52,41 +51,65 @@ async function renderPage(doc: pdfjs.PDFDocumentProxy, number: number): Promise<
   return container;
 }
 
-/** Redraws pages from `firstChanged` on; a partial result leaves the old pages after its last one in place. */
-async function render(pdf: Uint8Array, firstChanged: number, partial = false) {
+/** The fingerprint of each page on screen, as the typesetter reported it. */
+let shownPrints: string[] = [];
+
+/**
+ * Shows `pdf`, redrawing only pages whose fingerprint differs from the one on screen, or every
+ * page when `everything` is set. A partial result leaves the old pages after its last one in place.
+ */
+async function render(pdf: Uint8Array, prints: string[], partial = false, everything = false) {
   const doc = await pdfjs.getDocument({ data: pdf.slice() }).promise;
-  const fresh = await Promise.all(
-    Array.from({ length: Math.max(doc.numPages - firstChanged + 1, 0) }, (_, i) => renderPage(doc, firstChanged + i)),
-  );
   const old = Array.from(pagesEl.children);
+  const keep = (i: number) => !everything && old[i] !== undefined && prints[i] !== undefined && shownPrints[i] === prints[i];
+  const pages = await Promise.all(
+    Array.from({ length: doc.numPages }, (_, i) => (keep(i) ? old[i] : renderPage(doc, i + 1))),
+  );
   const tail = partial ? old.slice(doc.numPages) : [];
-  pagesEl.replaceChildren(...old.slice(0, firstChanged - 1), ...fresh, ...tail);
-  shownPages = doc.numPages;
+  if (pages.some((page, i) => page !== old[i]) || tail.length !== old.length - doc.numPages) {
+    pagesEl.replaceChildren(...pages, ...tail);
+  }
+  shownPrints = [...prints.slice(0, doc.numPages), ...(partial ? shownPrints.slice(doc.numPages) : [])];
   await doc.destroy();
 }
 
-let drawing: Promise<void> = Promise.resolve();
-let drawnRun = -1;
-let drawnInRun = 0;
+interface Pending {
+  pdf: Uint8Array;
+  prints: string[];
+  partial: boolean;
+  everything: boolean;
+}
 
-/**
- * Pages up to the one typesetting resumed after are unchanged, and pages an earlier partial
- * result of the same run already drew are final, so only the rest are redrawn.
- */
-export function showPdf(pdf: Uint8Array, resumedAfter: number, run = -1, partial = false): Promise<void> {
-  drawing = drawing.then(async () => {
-    const settled = run === drawnRun ? Math.max(drawnInRun, resumedAfter) : resumedAfter;
-    if (!partial) latest = pdf;
-    await render(pdf, shownPages === 0 ? 1 : settled + 1, partial);
-    drawnRun = run;
-    drawnInRun = shownPages;
-  }).catch(() => {});
+let pending: Pending | null = null;
+let drawing: Promise<void> | null = null;
+
+/** Draws the newest result; results that arrive while one is drawing replace each other, so only the last is drawn. */
+export function showPdf(pdf: Uint8Array, prints: string[], partial = false): Promise<void> {
+  if (!partial) latest = { pdf, prints };
+  return draw({ pdf, prints, partial, everything: pending?.everything ?? false });
+}
+
+/** Redraws every page of the newest result, after a zoom or resize. */
+function redrawAll() {
+  if (latest) void draw({ ...latest, partial: false, everything: true });
+}
+
+function draw(next: Pending): Promise<void> {
+  pending = next;
+  drawing ??= (async () => {
+    while (pending) {
+      const job = pending;
+      pending = null;
+      await render(job.pdf, job.prints, job.partial, job.everything).catch(() => {});
+    }
+    drawing = null;
+  })();
   return drawing;
 }
 
 export function resetPreview() {
-  shownPages = 0;
-  drawnRun = -1;
+  shownPrints = [];
+  pagesEl.replaceChildren();
   desk.scrollTo(0, 0);
 }
 
@@ -107,7 +130,7 @@ function setZoom(next: number, anchor = { x: desk.clientWidth / 2, y: desk.clien
   desk.scrollTop = contentY * factor - anchor.y;
   window.clearTimeout(rerender);
   rerender = window.setTimeout(() => {
-    if (latest) void render(latest, 1);
+    redrawAll();
   }, 180);
 }
 
@@ -167,6 +190,6 @@ export function initPreview() {
     if (Math.abs(desk.clientWidth - width) < 2 || !latest) return;
     width = desk.clientWidth;
     window.clearTimeout(rerender);
-    rerender = window.setTimeout(() => latest && void render(latest, 1), 120);
+    rerender = window.setTimeout(redrawAll, 120);
   }).observe(desk);
 }

@@ -287,19 +287,28 @@ function pageCount(pages: number): string {
   return pages === 1 ? "1 page" : `${pages} pages`;
 }
 
-/** Each edit starts a run at once; the typesetter abandons the one it replaces at its next page. */
+/** The request whose result is on screen; any newer result may replace it, even if newer requests are still running. */
+let shownRequest = 0;
+
+/**
+ * Each edit starts a run at once; the typesetter abandons the one it replaces at its next page,
+ * after sending the page being edited, so holding down a key still shows every page it reaches.
+ */
 async function requestTypeset() {
   const request = ++latestRequest;
   const current = () => request === latestRequest;
+  const newest = () => request >= shownRequest;
   const pages = new Channel<ArrayBuffer>((bytes) => {
-    if (!current()) return;
+    if (!newest()) return;
+    shownRequest = request;
     const { header, pdf } = decode(bytes);
-    setStatus(`${pageCount(header.pages)} so far…`, "busy");
+    if (current()) setStatus(`${pageCount(header.pages)} so far…`, "busy");
     void showPdf(pdf, header.prints, true);
   });
   try {
     const bytes = await invoke<ArrayBuffer>("typeset", { source: rootSource(), pages });
-    if (!current()) return;
+    if (!newest()) return;
+    shownRequest = request;
     const { header, pdf } = decode(bytes);
     showProblems(header);
     await showPdf(pdf, header.prints);
@@ -340,6 +349,7 @@ function startDocument(name: string, file: string, source: string) {
   crumbProject.textContent = name;
   crumbFile.textContent = file;
   resetPreview();
+  shownRequest = latestRequest + 1;
   editor.setState(EditorState.create({ doc: source, extensions }));
   problems = [];
   updateWordCount();

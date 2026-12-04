@@ -306,4 +306,46 @@ mod tests {
         assert!(session::undated(&last) == session::undated(&expected.pdf), "the preview after typing does not show the typed abstract");
         assert!(shown >= 8, "only {shown} previews came back while typing");
     }
+
+    /// Holding down a key sends a keystroke about every 33 ms, faster than a run finishes;
+    /// the page being edited must still come back for most of them.
+    #[test]
+    fn holding_down_a_key_keeps_showing_the_edited_page() {
+        if TexLive::discover().is_none() {
+            return;
+        }
+        let cache = std::env::temp_dir().join(format!("uberleaf-holding-{}", std::process::id()));
+        let generation = Arc::new(AtomicU64::new(0));
+        let jobs = start_engine(Arc::new(|_| {}), cache.clone(), generation.clone(), export::LastPdf::default(), sync::SyncMap::default());
+        let shown = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let typeset = |source: &str| {
+            let (reply, result) = mpsc::channel();
+            let mine = generation.fetch_add(1, Ordering::Relaxed) + 1;
+            let counter = shown.clone();
+            let pages = Channel::new(move |_| {
+                counter.fetch_add(1, Ordering::Relaxed);
+                Ok(())
+            });
+            jobs.send(Job::Typeset { source: source.into(), generation: mine, pages, reply }).unwrap();
+            result
+        };
+        let paragraph = "Body text that fills the pages after the abstract. ".repeat(60);
+        let body: String = (0..6).map(|i| format!("\\section{{Part {i}}}\n{paragraph}\n")).collect();
+        let main = format!("\\documentclass[twocolumn]{{article}}\n\\usepackage{{hyperref}}\n\\usepackage{{microtype}}\n\\begin{{document}}\n\\begin{{abstract}}\n\\input{{sections/abstract}}\n\\end{{abstract}}\n{body}\\end{{document}}\n");
+        jobs.send(Job::Load(overleaf::Files::from([("sections/abstract.tex".to_string(), Arc::new(b"Covert".to_vec()))]))).unwrap();
+        pdf_of(typeset(&main).recv().unwrap());
+
+        let held = 60;
+        let before = shown.load(Ordering::Relaxed);
+        let mut replies = Vec::new();
+        for n in 1..=held {
+            jobs.send(Job::Update("sections/abstract.tex".into(), format!("Covert{}", "s".repeat(n)).into_bytes())).unwrap();
+            replies.push(typeset(&main));
+            std::thread::sleep(std::time::Duration::from_millis(33));
+        }
+        let finished = replies.into_iter().map(|r| r.recv().unwrap()).filter(|r| r.is_ok()).count();
+        let updates = shown.load(Ordering::Relaxed) - before + finished;
+        let _ = std::fs::remove_dir_all(&cache);
+        assert!(updates >= held / 3, "only {updates} preview updates during {held} held keystrokes");
+    }
 }

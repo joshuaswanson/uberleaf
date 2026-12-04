@@ -212,21 +212,14 @@ const STALE_AFTER: Duration = Duration::from_millis(250);
 const PARTIAL_AFTER: Duration = Duration::from_millis(200);
 const PARTIAL_EVERY: Duration = Duration::from_millis(600);
 
-/// Checks for cancellation at every page boundary and hands out the pages so far: at once when
-/// the first page of the run is done, since that is the page being edited, then on long runs
-/// at intervals.
+/// Hands out the pages so far as soon as the first page of the run is done, since that is the
+/// page being edited, even if a newer edit then abandons the run; then checks for cancellation
+/// at every page boundary and, on long runs, hands out the pages so far at intervals.
 fn page_hook(start: Instant, shown: Instant, stale_after: Duration, resumed_after: i32, cancelled: Cancelled, partial: Partial) -> PageHook {
     let last = Mutex::new(None::<Instant>);
     Arc::new(move |tex: &mut Tex| {
-        let now = Instant::now();
-        if cancelled() && shown.elapsed() < stale_after {
-            return true;
-        }
         let mut last = last.lock().unwrap();
-        let first_page_of_run = last.is_none() && tex.totalpages == resumed_after + 1;
-        let due = first_page_of_run
-            || (now.duration_since(start) >= PARTIAL_AFTER && last.map_or(true, |t| now.duration_since(t) >= PARTIAL_EVERY));
-        if due && tex.totalpages > resumed_after {
+        let send = |tex: &mut Tex, last: &mut Option<Instant>| {
             if let Some(pdf) = tex.pages_so_far("main.pdf") {
                 partial(Output {
                     pdf: Arc::new(pdf),
@@ -240,6 +233,16 @@ fn page_hook(start: Instant, shown: Instant, stale_after: Duration, resumed_afte
                 });
             }
             *last = Some(Instant::now());
+        };
+        if last.is_none() && tex.totalpages == resumed_after + 1 {
+            send(tex, &mut last);
+        }
+        if cancelled() && shown.elapsed() < stale_after {
+            return true;
+        }
+        let now = Instant::now();
+        if now.duration_since(start) >= PARTIAL_AFTER && last.map_or(true, |t| now.duration_since(t) >= PARTIAL_EVERY) {
+            send(tex, &mut last);
         }
         false
     })

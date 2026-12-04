@@ -414,6 +414,12 @@ impl Runtime {
         self.opened.contains(&plain_path(name))
     }
 
+    /// The contents of the file open on handle `h` and how far into it the job has read.
+    pub fn read_progress(&self, h: i32) -> (&[u8], i64) {
+        let f = &self.files[h as usize];
+        (&f.data, f.pos)
+    }
+
     pub fn input_position(&self, name: &str) -> Option<i64> {
         self.files.iter().find(|f| f.mode == Mode::Read && f.name == name).map(|f| f.pos)
     }

@@ -365,7 +365,9 @@ sync_copy(lig_trick,p);
 @z
 
 The top of the main loop, right after a page is shipped out, is where the
-host may save the whole state and later continue from it.
+host may save the whole state and later continue from it. Before the first
+page, the host may also save it once the main file has gone past the
+preamble, so edits on the first page need not run the preamble again.
 @x
 begin if every_job<>null then begin_token_list(every_job,every_job_text);
 big_switch: get_x_token;@/
@@ -374,6 +376,7 @@ begin if resuming then resuming:=false
 else if every_job<>null then begin_token_list(every_job,every_job_text);
 big_switch: if total_pages<>pages_at_safe_point then
   begin pages_at_safe_point:=total_pages; at_safe_point;
-  end;
+  end
+else if (total_pages=0)and(in_open>0) then at_body_point;
 get_x_token;@/
 @z

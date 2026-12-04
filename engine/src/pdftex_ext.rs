@@ -17,6 +17,11 @@ pub struct ExtState {
     pub packet_stack: Vec<((usize, usize, usize), i32)>,
     pub last_match: Option<(Vec<u8>, Vec<Option<(usize, usize)>>)>,
     pub snapshots: Option<crate::snapshot::SnapshotSink>,
+    pub body_point: BodyPoint,
+    /// A fingerprint of each shipped page's compressed stream contents, so a viewer can
+    /// tell which pages an edit changed.
+    pub page_prints: Vec<u64>,
+    print_hash: u64,
     pub sync: crate::synctex::SyncState,
     pub images: crate::images::ImageState,
     pub page_hook: Option<PageHook>,
@@ -24,6 +29,31 @@ pub struct ExtState {
 
 /// Called at each page boundary; returning true abandons the run.
 pub type PageHook = std::sync::Arc<dyn Fn(&mut Tex) -> bool + Send + Sync>;
+
+/// Where the document body starts in the main file, and whether the state there was saved.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum BodyPoint {
+    #[default]
+    Unknown,
+    After(usize),
+    Saved,
+}
+
+/// The end of the line holding the first uncommented `\begin{document}`; once the job has
+/// read past it, that line has run and the body has begun.
+fn body_start(source: &[u8]) -> Option<usize> {
+    let key = b"\\begin{document}";
+    let mut line_start = 0;
+    for line in source.split(|&b| b == b'\n') {
+        let line_end = line_start + line.len();
+        let comment = line.iter().position(|&b| b == b'%').unwrap_or(line.len());
+        if line[..comment].windows(key.len()).any(|w| w == key) {
+            return Some(line_end + 1);
+        }
+        line_start = line_end + 1;
+    }
+    None
+}
 
 /// The deflate stream of the PDF stream being written, with its level and
 /// whether a stream is open. Streams never span a page boundary, where
@@ -240,6 +270,7 @@ impl Tex {
     }
 
     pub fn ext_atsafepoint(&mut self) {
+        self.record_page_prints();
         if let Some(sink) = self.rt.ext.snapshots.clone() {
             let mut snapshots = sink.lock().unwrap();
             let snapshot = self.snapshot(snapshots.last());
@@ -250,6 +281,56 @@ impl Tex {
                 std::panic::panic_any(crate::runtime::Cancelled);
             }
         }
+    }
+
+    /// The fingerprint of every page shipped so far.
+    pub fn page_prints(&mut self) -> Vec<u64> {
+        self.record_page_prints();
+        self.rt.ext.page_prints.clone()
+    }
+
+    /// Gives every page shipped since the last safe point the hash of the streams written
+    /// meanwhile; pages written without compression get a print that never repeats.
+    fn record_page_prints(&mut self) {
+        static UNIQUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let ext = &mut self.rt.ext;
+        let print = match std::mem::take(&mut ext.print_hash) {
+            0 => UNIQUE.fetch_add(1, std::sync::atomic::Ordering::Relaxed) | 1 << 63,
+            hash => hash,
+        };
+        let shipped = self.totalpages.max(0) as usize;
+        ext.page_prints.truncate(shipped);
+        while ext.page_prints.len() < shipped {
+            ext.page_prints.push(print);
+        }
+    }
+
+    pub fn ext_atbodypoint(&mut self) {
+        if self.rt.ext.body_point == BodyPoint::Saved {
+            return;
+        }
+        let Some(sink) = self.rt.ext.snapshots.clone() else { return };
+        let (source, read) = self.rt.read_progress(self.inputfile[1]);
+        let after = match self.rt.ext.body_point {
+            BodyPoint::After(at) => at,
+            _ => match body_start(source) {
+                Some(at) => {
+                    self.rt.ext.body_point = BodyPoint::After(at);
+                    at
+                }
+                None => {
+                    self.rt.ext.body_point = BodyPoint::Saved;
+                    return;
+                }
+            },
+        };
+        if read <= after as i64 {
+            return;
+        }
+        self.rt.ext.body_point = BodyPoint::Saved;
+        let mut snapshots = sink.lock().unwrap();
+        let snapshot = self.snapshot(snapshots.last());
+        snapshots.push(snapshot);
     }
 
     pub fn ext_avlfindobj(&mut self, a0: i32, a1: i32, a2: i32) -> i32 {
@@ -895,6 +976,11 @@ impl Tex {
             zip => *zip = Some((Compress::new(Compression::new(level as u32), true), level, true)),
         }
         let input: Vec<u8> = (0..self.pdfptr).map(|k| self.pdfbuf[k]).collect();
+        let mut hash = self.rt.ext.print_hash ^ 0xcbf2_9ce4_8422_2325;
+        for &byte in &input {
+            hash = (hash ^ byte as u64).wrapping_mul(0x100_0000_01b3);
+        }
+        self.rt.ext.print_hash = hash | 1;
         let (stream, _, open) = self.rt.ext.zip.0.as_mut().unwrap();
         let flush = if a0 { FlushCompress::Finish } else { FlushCompress::None };
         let mut output = Vec::with_capacity(input.len() / 2 + 64);

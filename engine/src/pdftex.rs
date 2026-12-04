@@ -39948,6 +39948,10 @@ impl Tex {
                     if (self.totalpages != self.pagesatsafepoint) {
                         { let __v = self.totalpages; self.pagesatsafepoint = __v; }
                         self.ext_atsafepoint();
+                    } else {
+                        if ((self.totalpages == 0) && (self.inopen > 0)) {
+                            self.ext_atbodypoint();
+                        }
                     }
                     self.getxtoken();
                     pc_sm1362 = 2;

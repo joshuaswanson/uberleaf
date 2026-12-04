@@ -28,6 +28,7 @@ pub struct Output {
     pub errors: Vec<String>,
     pub sync: uberleaf_tex::synctex::SyncIndex,
     pub problems: Vec<crate::log::Problem>,
+    pub prints: Vec<u64>,
 }
 
 pub struct Session {
@@ -39,6 +40,7 @@ pub struct Session {
     carried: HashMap<String, Arc<Vec<u8>>>,
     project: HashMap<String, Arc<Vec<u8>>>,
     shown: Instant,
+    stale_after: Duration,
 }
 
 fn vfs(texlive: &Option<Arc<TexLive>>) -> Vfs {
@@ -87,6 +89,7 @@ impl Session {
             carried: HashMap::new(),
             project: HashMap::new(),
             shown: Instant::now(),
+            stale_after: STALE_AFTER,
         }
     }
 
@@ -156,7 +159,7 @@ impl Session {
                 (engine, 0, true)
             }
         };
-        engine.rt.ext.page_hook = Some(page_hook(start, self.shown, resumed_after, cancelled, partial));
+        engine.rt.ext.page_hook = Some(page_hook(start, self.shown, self.stale_after, resumed_after, cancelled, partial));
         let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             if fresh {
                 engine.run()
@@ -189,11 +192,12 @@ impl Session {
         let pdf = files.get("main.pdf").cloned();
         let pages = engine.totalpages;
         let sync = engine.sync_index();
+        let prints = engine.page_prints();
         self.tex = Some(engine);
         self.source = source;
         let pdf = pdf.ok_or_else(|| errors.first().cloned().unwrap_or_else(|| "no pages were produced".into()))?;
         self.shown = Instant::now();
-        Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors, problems, sync })
+        Ok(Output { pdf, pages, resumed_after, millis: start.elapsed().as_secs_f64() * 1000.0, errors, problems, sync, prints })
     }
 }
 
@@ -208,16 +212,20 @@ const STALE_AFTER: Duration = Duration::from_millis(250);
 const PARTIAL_AFTER: Duration = Duration::from_millis(200);
 const PARTIAL_EVERY: Duration = Duration::from_millis(600);
 
-/// Checks for cancellation at every page boundary and, on long runs, hands out the pages so far.
-fn page_hook(start: Instant, shown: Instant, resumed_after: i32, cancelled: Cancelled, partial: Partial) -> PageHook {
+/// Checks for cancellation at every page boundary and hands out the pages so far: at once when
+/// the first page of the run is done, since that is the page being edited, then on long runs
+/// at intervals.
+fn page_hook(start: Instant, shown: Instant, stale_after: Duration, resumed_after: i32, cancelled: Cancelled, partial: Partial) -> PageHook {
     let last = Mutex::new(None::<Instant>);
     Arc::new(move |tex: &mut Tex| {
         let now = Instant::now();
-        if cancelled() && shown.elapsed() < STALE_AFTER {
+        if cancelled() && shown.elapsed() < stale_after {
             return true;
         }
         let mut last = last.lock().unwrap();
-        let due = now.duration_since(start) >= PARTIAL_AFTER && last.map_or(true, |t| now.duration_since(t) >= PARTIAL_EVERY);
+        let first_page_of_run = last.is_none() && tex.totalpages == resumed_after + 1;
+        let due = first_page_of_run
+            || (now.duration_since(start) >= PARTIAL_AFTER && last.map_or(true, |t| now.duration_since(t) >= PARTIAL_EVERY));
         if due && tex.totalpages > resumed_after {
             if let Some(pdf) = tex.pages_so_far("main.pdf") {
                 partial(Output {
@@ -228,6 +236,7 @@ fn page_hook(start: Instant, shown: Instant, resumed_after: i32, cancelled: Canc
                     errors: Vec::new(),
                     problems: Vec::new(),
                     sync: tex.sync_index(),
+                    prints: tex.page_prints(),
                 });
             }
             *last = Some(Instant::now());
@@ -278,6 +287,7 @@ mod tests {
             assert!(output.pdf.starts_with(b"%PDF") && output.pdf.ends_with(b"%%EOF\n"));
         }
 
+        session.stale_after = Duration::from_secs(3600);
         let superseded: Cancelled = Arc::new(|| true);
         let quiet: Partial = Arc::new(|_| {});
         let started = Instant::now();
@@ -337,5 +347,60 @@ mod tests {
             let full = fresh.typeset(main.clone(), never.clone(), quiet.clone()).unwrap();
             assert!(undated(&edited.pdf) == undated(&full.pdf), "the PDF still shows an older abstract after editing to {version:?}");
         }
+    }
+
+    #[test]
+    fn a_word_edit_changes_only_the_print_of_its_page() {
+        let Some(texlive) = TexLive::discover().map(Arc::new) else { return };
+        let texlive = Some(texlive);
+        let paragraph = "Each page keeps its own fingerprint while the others stay put. ".repeat(30);
+        let page = |i: usize, word: &str| format!("\\section{{Part {i}}}\n{word} {paragraph}\n\\newpage\n");
+        let document = |word: &str| {
+            let pages: String = (0..5).map(|i| page(i, if i == 2 { word } else { "Fixed" })).collect();
+            format!("\\documentclass{{article}}\n\\begin{{document}}\n{pages}\\end{{document}}\n").into_bytes()
+        };
+        let never: Cancelled = Arc::new(|| false);
+        let quiet: Partial = Arc::new(|_| {});
+        let mut session = Session::new(texlive.clone(), build_format(&texlive).unwrap());
+        let before = session.typeset(document("Alpha"), never.clone(), quiet.clone()).unwrap();
+        let after = session.typeset(document("Omega"), never, quiet).unwrap();
+        assert_eq!(before.prints.len(), before.pages as usize);
+        let changed: Vec<usize> = (0..after.prints.len()).filter(|&i| before.prints.get(i) != after.prints.get(i)).collect();
+        assert!(changed.contains(&2), "the edited page must be redrawn");
+        assert!(changed.iter().all(|&i| i == 2 || i + 1 == after.prints.len()), "pages changed: {changed:?}");
+    }
+}
+
+#[cfg(test)]
+mod timing {
+    use super::*;
+
+    #[test]
+    #[ignore]
+    fn abstract_keystroke_timing() {
+        let texlive = TexLive::discover().map(Arc::new);
+        let format = build_format(&texlive).unwrap();
+        let preamble = "\\documentclass[twocolumn]{article}\n\\usepackage{microtype}\n\\usepackage{graphicx}\n\\usepackage{booktabs}\n\\usepackage{xcolor}\n\\usepackage{hyperref}\n\\usepackage{amsmath}\n\\usepackage{amssymb}\n\\usepackage{mathtools}\n\\usepackage[capitalize,noabbrev]{cleveref}\n\\usepackage{tikz}\n";
+        let paragraph = "Covert channels permit communication between co-resident processes through shared resources. ".repeat(30);
+        let body: String = (0..8).map(|i| format!("\\section{{Part {i}}}\n{paragraph}\n")).collect();
+        let main = format!("{preamble}\\begin{{document}}\n\\begin{{abstract}}\n\\input{{sections/abstract}}\n\\end{{abstract}}\n{body}\\end{{document}}\n").into_bytes();
+        let never: Cancelled = Arc::new(|| false);
+        let quiet: Partial = Arc::new(|_| {});
+        let mut session = Session::new(texlive, format);
+        session.load(HashMap::from([("sections/abstract.tex".to_string(), Arc::new(b"Abstract.".to_vec()))]));
+        let first = session.typeset(main.clone(), never.clone(), quiet.clone()).unwrap();
+        eprintln!("TIMING full run: {:.0} ms, {} pages", first.millis, first.pages);
+        for i in 0..5 {
+            session.update_file("sections/abstract.tex", Arc::new(format!("Abstract edit {i}.").into_bytes()));
+            let started = Instant::now();
+            let first: Partial = Arc::new(move |o: Output| eprintln!("TIMING   edited page ready after {:.0} ms ({} pages)", started.elapsed().as_secs_f64() * 1000.0, o.pages));
+            let edit = session.typeset(main.clone(), never.clone(), first).unwrap();
+            eprintln!("TIMING abstract keystroke: {:.0} ms", edit.millis);
+        }
+        let mut body_edit = main.clone();
+        let at = body_edit.windows(8).position(|w| w == b"Part 0}\n").unwrap() + 8;
+        body_edit.insert(at, b'X');
+        let edit = session.typeset(body_edit, never.clone(), quiet).unwrap();
+        eprintln!("TIMING main-file page-1 keystroke: {:.0} ms", edit.millis);
     }
 }
